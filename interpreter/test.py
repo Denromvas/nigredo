@@ -4379,7 +4379,7 @@ def main():
     mzh_ = json.loads((tmp / 'межа_1.1.jsonl').read_text(encoding='utf-8').split('\n')[0] or '{}') if (tmp / 'межа_1.1.jsonl').exists() else {}
     mzp_ = run(['--повторити', str(tmp / 'межа_1.1.jsonl'), str(mzd_ / 'кроки.ngr')], cenv_)
     check(not mzbad_ and mzw_.returncode == 0 and mzw_.stdout.endswith('300\nкінець\n') and (mzh_.get('ліміти') or {}).get('облік') == 'робота'
-          and mzh_.get('версія') == '1.4' and mzp_.returncode == 0 and 'слід 1.0' not in mzp_.stderr,
+          and mzh_.get('версія') == '1.5' and mzp_.returncode == 0 and 'слід 1.0' not in mzp_.stderr,
           'набір сумісності, межа: слід 1.0, що зупинився на «сумарно створено» чи на --кроки (еталон і Атанор 1.0), повторюється '
           'з тим самим виводом і зупинкою — облік зі сліду; та сама програма в 1.x доходить до кінця, а її слід пише «облік»: «робота»',
           str(mzbad_) + mzw_.stdout[-80:] + mzw_.stderr[-200:] + str(mzh_.get('ліміти')) + mzp_.stderr[-300:])
@@ -4463,7 +4463,7 @@ def main():
     g4_ = run([str(gc_), '--', '9990'], cenv_)
     g5_ = run([str(gc_), '--', '10001'], cenv_)
     check(g1_.returncode == 0 and g1_.stdout == '19990\n' and g2_.returncode == 1 and g2_.stderr.strip().endswith('надто глибока рекурсія: понад 20000 вкладених викликів')
-          and (g2h_.get('ліміти') or {}).get('виклики') == 20000 and g2h_.get('версія') == '1.4'
+          and (g2h_.get('ліміти') or {}).get('виклики') == 20000 and g2h_.get('версія') == '1.5'
           and g3_.returncode == 0 and '✓ повтор збігся' in g3_.stderr and 'межею 2000' not in g3_.stderr
           and g4_.returncode == 0 and g4_.stdout == '9990\n' and g5_.returncode == 1 and 'надто глибока рекурсія' in g5_.stderr,
           'глибина 1.3: 19 990 вкладених викликів — відповідь, 20 001 — «надто глибока рекурсія»; слід пише «ліміти.виклики»: 20000, '
@@ -4475,7 +4475,7 @@ def main():
     g6p_ = re.search(r'слід повтору: (\S+)', g6_.stderr)
     g6h_ = json.loads(pathlib.Path(g6p_.group(1)).read_text(encoding='utf-8').split('\n')[0]) if g6p_ else {}
     g7_ = run(['--повторити', g6p_.group(1), str(m12_ / 'рекурсія.ngr')], cenv_) if g6p_ else g6_
-    check(g6_.returncode == 0 and (g6h_.get('ліміти') or {}).get('виклики') == 2000 and g6h_.get('версія') == '1.4'
+    check(g6_.returncode == 0 and (g6h_.get('ліміти') or {}).get('виклики') == 2000 and g6h_.get('версія') == '1.5'
           and g7_.returncode == 0 and '✓ повтор збігся' in g7_.stderr and 'межею 2000 викликів' in g7_.stderr,
           'глибина 1.3: слід повтору старого сліду пише «ліміти.виклики»: 2000 — і сам повторюється тією самою межею',
           g6_.stderr[-300:] + str(g6h_.get('ліміти')) + g7_.stderr[-300:])
@@ -4502,8 +4502,8 @@ def main():
                                           '(рівні — сума висот тіл активних викликів)')
           and h3_.returncode == 0 and h3_.stdout == '19000\n'
           and h4j_.get('функції') == [{'імʼя': 'важке', 'рядок': 2, 'висота': 24}, {'імʼя': 'глибше', 'рядок': 3, 'висота': 5}]
-          and h5j_.get('версія') == '1.4' and h5j_.get('межа_викликів') == 20000
-          and 'версія сліду 1.4; межа вкладених викликів 20000' in h5j_.get('повідомлення', '')
+          and h5j_.get('версія') == '1.5' and h5j_.get('межа_викликів') == 20000
+          and 'версія сліду 1.5; межа вкладених викликів 20000' in h5j_.get('повідомлення', '')
           and h6j_.get('межа_викликів') == 2000 and 'межа вкладених викликів 2000 (поля в сліді немає: 1.0–1.2)' in h6j_.get('повідомлення', ''),
           'глибина 1.3: тіло на 27 рівнів — 7407 викликів (аргумент 7406), зупинка називає межу й 7408-й виклик; винесене в названу функцію — '
           '19 000; --перевірити --json показує висоти; --перевірити-слід — версію й межу викликів (слід 1.2 — 2000)',
@@ -4754,6 +4754,161 @@ def main():
         check(zr_.returncode == 0 and 'символ «⟨U+202E⟩» (U+202E, код 8238)' in zr_.stdout and 'код символу «я» (U+044F)' in zr_.stdout
               and 'код-чи-символ((1 + 2))' in zr_.stdout and 'код-чи-символ(1114112)' in zr_.stdout,
               '--розбір: ω зі сталим аргументом каже напрям і показує символ — невидимий як ⟨U+…⟩ (суд 17, Аудитор)', zr_.stdout[-400:] + zr_.stderr[-200:])
+
+    # ------------------------------------------------------------------ 1.5: шаблони хостів (spec/пропозиції/шаблони_хостів.md)
+    # 「взяти:*」 — будь-який хост, 「взяти:*.x.y」 — піддомени x.y, з портом — «*:8080». Діють лише з «шаблони_хостів»: true
+    # у дозволах власника (і з таким самим чи ширшим шаблоном там): без вимикача «*» — назва хоста, якого не буває, тож усе,
+    # що працювало в 1.0–1.4, працює так само. Хост, дозволений лише шаблоном (печаткою чи власником), — тільки
+    # загальнодоступні адреси: шаблон не відкриває ні цього компʼютера, ні внутрішньої мережі.
+    hpt_ = {x: M.host_pattern(x) for x in ('*', '*.example.com', '*:8080', '*.A.b:1', 'a*.com', '*.', '**', '*.a..b', 'x.com',
+                                           '*.*.com', '*/x', '* ', '*:', '*.x:y', '*@x', '')}
+    check(hpt_ == {'*': ('', None), '*.example.com': ('.example.com', None), '*:8080': ('', 8080), '*.A.b:1': ('.a.b', 1),
+                   **{x: None for x in ('a*.com', '*.', '**', '*.a..b', 'x.com', '*.*.com', '*/x', '* ', '*:', '*.x:y', '*@x', '')}},
+          '1.5, шаблон хостів: «*», «*.суфікс» і за бажанням «:порт» — більше нічого (зірка всередині, дві зірки, порожня '
+          'мітка, шлях, логін — не шаблон, а звичайна назва)', str(hpt_))
+    hin_ = [c for c in (
+        ('*', 'x.com', None, True), ('*', 'x.com', 443, True), ('*', 'x.com', 80, True), ('*', 'x.com', 8080, False),
+        ('*:8080', 'x.com', 8080, True), ('*:8080', 'x.com', None, False), ('*:8080', 'x.com', 443, False),
+        ('*.b.com', 'a.b.com', None, True), ('*.b.com', 'x.a.b.com', 443, True), ('*.b.com', 'b.com', None, False),
+        ('*.b.com', 'ab.com', None, False), ('*.b.com', 'a.b.com.evil.net', None, False), ('*.b.com', 'a.b.com.', None, False),
+        ('*', '', None, False), ('*', None, None, False))
+        if M.host_in_pattern(M.host_pattern(c[0]), c[1], c[2]) is not c[3]]
+    check(not hin_, '1.5, шаблон хостів: без порту — порти 80/443, з портом — лише він; «*.b.com» — піддомени, але не сам '
+          'b.com, не ab.com і не a.b.com.evil.net', str(hin_))
+    hsw_ = [c for c in (
+        ('x.com', '*', True), ('x.com:443', '*', True), ('x.com:8080', '*', False), ('x.com:8080', '*:8080', True),
+        ('*', '*', True), ('*.a.com', '*', True), ('*', '*.a.com', False), ('*.x.a.com', '*.a.com', True),
+        ('*.xa.com', '*.a.com', False), ('a.com', '*.a.com', False), ('w.a.com', '*.a.com', True), ('W.A.com', '*.a.com', True),
+        ('::1:8080', '*:8080', False), ('x.com', 'y.com', False), ('*:8080', '*', False), ('*:443', '*', True),
+        ('*', '*:443', False), ('', '*', False))
+        if M.host_scope_within(c[0], c[1]) is not c[2]]
+    check(not hsw_, '1.5, шаблон власника охоплює названі хости й вужчі шаблони печатки — з тим самим портом; ширше, інший '
+          'порт, сам суфікс «*.a.com» і не-шаблон власника — ні', str(hsw_))
+    hip_ = [x for x, w in (
+        ('8.8.8.8', True), ('2001:4860:4860::8888', True), ('::ffff:8.8.8.8', True), ('64:ff9b::808:808', True),
+        ('127.0.0.1', False), ('10.1.2.3', False), ('192.168.1.1', False), ('172.16.0.1', False), ('169.254.169.254', False),
+        ('100.64.0.1', False), ('0.0.0.0', False), ('224.0.0.1', False), ('255.255.255.255', False), ('::1', False), ('::', False),
+        ('fe80::1%eth0', False), ('::ffff:127.0.0.1', False), ('::ffff:10.0.0.1', False), ('64:ff9b::7f00:1', False),
+        ('2002:7f00:1::', False), ('fc00::1', False), ('ff02::1', False), ('не адреса', False))
+        if M._ip_public(x) is not w]
+    check(not hip_, '1.5, шаблон хостів: «загальнодоступна адреса» — не цей компʼютер, не приватна, локальна, службова чи '
+          'групова мережа; так само IPv4, загорнута в IPv6 (::ffff:…, 6to4, NAT64)', str(hip_))
+
+    class Hits(http.server.BaseHTTPRequestHandler):       # сервер, що рахує запити: шаблон не має до нього достукатися
+        seen = []
+
+        def do_GET(self):
+            Hits.seen.append(urllib.parse.unquote(self.path))
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.end_headers()
+            self.wfile.write(b'ok')
+
+        def log_message(self, *a):
+            pass
+    hsrv_ = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hits)
+    hport_ = hsrv_.server_address[1]
+    threading.Thread(target=hsrv_.serve_forever, daemon=True).start()
+
+    def howner_(name, perms, switch=None):
+        h_ = tmp / f'шаблони_{name}'
+        h_.mkdir()
+        (h_ / 'дозволи.json').write_text(json.dumps({'дозволено': perms, **({} if switch is None else {'шаблони_хостів': switch})},
+                                                    ensure_ascii=False), encoding='utf-8')
+        return dict(env, NIGREDO_HOME=str(h_))
+    hd_ = tmp / 'шаблони'
+    hd_.mkdir()
+    hlocal_ = '「127.0.0.1」 「[::1]」 「0.0.0.0」 「169.254.169.254」'
+    (hd_ / 'шаблон.ngr').write_text(f'🜂 「шаблон хостів」 【「взяти:*:{hport_}」】\n'
+                                    f'∀ 【{hlocal_}】 λхост » ☂ ρ 🜔взяти 〔http://{{хост}}:{hport_}/т〕 λe e\n', encoding='utf-8')
+    hoff_ = howner_('вимкнено', [f'мережа.взяти:*:{hport_}'])
+    h1_ = run([str(hd_ / 'шаблон.ngr')], hoff_)
+    check(h1_.returncode == 0 and h1_.stdout.count(f'поза дозволеним (*:{hport_}; інший порт, ніж 80/443, треба дозволити '
+                                                   f'явно як хост:порт; без логіна в адресі)') == 4
+          and 'у печатці шаблон хостів' in h1_.stderr and 'власник шаблонів не вмикав' in h1_.stderr and not Hits.seen,
+          '1.5, шаблон хостів без вимикача власника: «*» — назва хоста, якого не буває, як у 1.0–1.4 (той самий текст відмови); '
+          'до запуску — попередження', h1_.stdout + h1_.stderr)
+    hon_ = howner_('увімкнено', [f'мережа.взяти:*:{hport_}', f'мережа.взяти:*:{port}'], True)
+    htr_ = tmp / 'шаблон.jsonl'
+    h2_ = run(['--слід', str(htr_), str(hd_ / 'шаблон.ngr')], hon_)
+    htl_ = [json.loads(x) for x in htr_.read_text(encoding='utf-8').splitlines() if x.strip()]
+    hv_ = run(['--перевірити-слід', str(htr_)], hon_)
+    check(h2_.returncode == 0 and h2_.stdout.count('хост дозволено лише шаблоном (у печатці чи в дозволах власника), а він '
+                                                   'веде на адресу цього компʼютера чи внутрішньої мережі') == 4
+          and 'у печатці шаблон хостів' not in h2_.stderr and not Hits.seen
+          and htl_[0].get('шаблони_хостів') == [f'мережа.взяти:*:{hport_}']
+          and sum(x.get('подія') == 'заборонено' and 'лише шаблоном' in str(x.get('причина')) for x in htl_) == 4
+          and hv_.returncode == 0 and 'спроб поза правами («заборонено»): 4' in hv_.stdout,
+          '1.5, шаблон хостів із вимикачем власника: адрес цього компʼютера й внутрішньої мережі (127.0.0.1, ::1, 0.0.0.0, '
+          '169.254.169.254) шаблон не відкриває — відмова до зʼєднання, «заборонено» в сліді, сервер запиту не бачив; у '
+          '«початок» сліду — які шаблони діяли', h2_.stdout + h2_.stderr + str(htl_[:1]) + hv_.stdout)
+    (hd_ / 'названий.ngr').write_text(f'🜂 「названий хост」 【「взяти:127.0.0.1:{hport_}」】\n'
+                                      f'» ☂ ρ 🜔взяти 「http://127.0.0.1:{hport_}/названий」 λe e\n', encoding='utf-8')
+    h3_ = run([str(hd_ / 'названий.ngr')], hon_)
+    hseen3_ = list(Hits.seen)
+    hboth_ = howner_('обоє', [f'мережа.взяти:*:{hport_}', f'взяти:127.0.0.1:{hport_}'], True)
+    h4_ = run([str(hd_ / 'названий.ngr')], hboth_)
+    (hd_ / 'вужче.json').write_text(json.dumps({'дозволено': [f'взяти:127.0.0.1:{hport_}']}), encoding='utf-8')
+    h5_ = run(['--дозволи', str(hd_ / 'вужче.json'), str(hd_ / 'названий.ngr')], hon_)
+    check(h3_.returncode == 0 and 'хост дозволено лише шаблоном' in h3_.stdout and not hseen3_
+          and h4_.returncode == 0 and h4_.stdout == '2\n' and Hits.seen == ['/названий']
+          and h5_.returncode == 0 and 'хост дозволено лише шаблоном' in h5_.stdout and Hits.seen == ['/названий'],
+          '1.5, шаблон хостів: внутрішню адресу мають назвати і печатка, і власник — названа лише в печатці (у власника '
+          'шаблон) чи у звуженні --дозволи не проходить; названа обома — працює, як у 1.4', h3_.stdout + h3_.stderr + h4_.stdout
+          + h4_.stderr + h5_.stdout + h5_.stderr + str(Hits.seen))
+    hcov_ = '🜂 【「взяти:example.org」 「взяти:*.example.net」】\n» 1'
+    hall_on_, hall_off_ = howner_('усі', ['мережа.взяти:*'], True), howner_('усі_вимкнено', ['мережа.взяти:*'], False)
+    hc_ = [run(['-e', src], e_) for src, e_ in (
+        (hcov_, hall_on_), (hcov_, hall_off_),
+        ('🜂 【「взяти:*」】\n» 1', howner_('суфікс', ['взяти:*.example.net'], True)),
+        ('🜂 【「взяти:example.org:8080」】\n» 1', hall_on_),
+        ('🜂 【「взяти:example.org:8080」】\n» 1', howner_('порт', ['взяти:*:8080'], True)),
+        ('🜂 【「послати:example.org」】\n» 1', hall_on_),
+        ('🜂 【「взяти:*」】\n» 🜁 「в」 【「взяти:*」】 1', hall_on_),
+        ('🜂 【「взяти:*」】\n» 🜁 「в」 【「взяти:example.org」】 1', hall_on_))]
+    check([x.returncode for x in hc_] == [0, 3, 3, 3, 0, 3, 0, 2]
+          and 'мережа.взяти:*.example.net' in hc_[1].stderr and 'мережа.взяти:example.org' in hc_[1].stderr
+          and 'мережа.взяти:*' in hc_[2].stderr and 'мережа.взяти:example.org:8080' in hc_[3].stderr
+          and 'мережа.послати' in hc_[5].stderr and 'у батька лише «*»' in hc_[7].stderr,
+          '1.5, шаблон власника: з вимикачем охоплює названі хости й вужчі шаблони печатки, без вимикача — ні (код 3); '
+          'вужчий шаблон власника ширшого в печатці не дає, порт — лише той самий, взяти не дає послати; субагент під '
+          'шаблоном пише той самий шаблон дослівно (названий хост — помилка до запуску)',
+          '\n'.join(f'{x.returncode} {x.stdout}{x.stderr}' for x in hc_))
+    hs1_ = run(['--печатка', str(hd_ / 'шаблон.ngr')], hon_)
+    hs2_ = run(['--печатка', '--json', str(hd_ / 'шаблон.ngr')], hoff_)
+    hsj_ = json.loads(hs2_.stdout) if hs2_.stdout.startswith('{') else {}
+    check(f'ШАБЛОН ХОСТІВ: мережа.взяти → 「*:{hport_}」 — будь-який хост, порт {hport_}' in hs1_.stdout
+          and 'Власник шаблони ввімкнув' in hs1_.stdout
+          and any('ШАБЛОН ХОСТІВ' in w and 'НЕ вмикав' in w for w in hsj_.get('попередження', [])),
+          '--печатка: шаблон хостів — окремим попередженням (що відкриває і чи ввімкнув його власник); у --json — у «попередження»',
+          hs1_.stdout + hs1_.stderr + hs2_.stdout[:600] + hs2_.stderr)
+    hbad_ = [run(['-e', '🜂\n» 1'], howner_(f'крива_{i}', ['час'], v)) for i, v in enumerate(('так', 1, [True]))]
+    check(all(x.returncode == 3 and '«шаблони_хостів» має бути true або false' in x.stderr for x in hbad_),
+          '1.5, «шаблони_хостів» у дозволах власника — лише true чи false: інше — відмова всім програмам (код 3), а не '
+          'мовчазне «вимкнено» (обома виконавцями)', '\n'.join(f'{x.returncode} {x.stdout}{x.stderr}' for x in hbad_))
+    # дозволений шлях: звертатися з тестів до справжніх загальнодоступних хостів не можна, тож «загальнодоступною»
+    # тимчасово вважається кожна адреса — і перевіряється решта дороги: хост під шаблоном проходить, зʼєднання йде на
+    # перевірену адресу, квота шаблону (печатки й власника) рахує всі хости разом, переадресацію шаблон не дозволяє
+    hpatched_ = ('import sys; sys.path.insert(0, sys.argv[1]); import nigredo as n\nn._ip_public = lambda t: True\n'
+                 'sys.exit(n.main(sys.argv[2:]))')
+    hq_ = (f'∀ 【「127.0.0.1」 「localhost」】 λхост » ☂ ρ 🜔взяти 〔http://{{хост}}:{hport_}/квота〕 λe ¿ ∋ e 「квот」 「квота」 e\n'
+           f'» ☂ 🜔взяти 「http://127.0.0.1:{port}/кудись」 λe e\n')
+    (hd_ / 'квота_печатки.ngr').write_text(f'🜂 【「взяти:*:{hport_}≤1」 「взяти:*:{port}」】\n' + hq_, encoding='utf-8')
+    (hd_ / 'квота_власника.ngr').write_text(f'🜂 【「взяти:*:{hport_}」 「взяти:*:{port}」】\n' + hq_, encoding='utf-8')
+    hqo_ = howner_('квота', [f'мережа.взяти:*:{hport_}≤1', f'мережа.взяти:*:{port}'], True)
+    del Hits.seen[:]
+    hp1_ = subprocess.run([sys.executable, '-c', hpatched_, str(ROOT / 'interpreter'), str(hd_ / 'квота_печатки.ngr')],
+                          capture_output=True, text=True, env=hon_)
+    hseen1_ = list(Hits.seen)
+    hp2_ = subprocess.run([sys.executable, '-c', hpatched_, str(ROOT / 'interpreter'), str(hd_ / 'квота_власника.ngr')],
+                          capture_output=True, text=True, env=hqo_)
+    hwant_ = '2\nквота\nмережа.взяти: переадресацію на «http://example.com/» заборонено — дозвольте й візьміть ту адресу явно\n'
+    check(hp1_.returncode == 0 and hp1_.stdout == hwant_ and hseen1_ == ['/квота']
+          and hp2_.returncode == 0 and hp2_.stdout == hwant_ and Hits.seen == ['/квота', '/квота'],
+          '1.5, шаблон хостів, дозволений шлях (адресу тимчасово вважаємо загальнодоступною): хост під шаблоном проходить; '
+          'квота шаблону — печатки й власника — рахує всі хости разом; переадресації заборонено й під шаблоном',
+          hp1_.stdout + hp1_.stderr + hp2_.stdout + hp2_.stderr + str(Hits.seen))
+    hsrv_.shutdown()
 
     sheet =(ROOT / 'ДЛЯ_АГЕНТІВ.md').read_text(encoding='utf-8')
     check(sheet.strip() == run(['--памʼятка'], env).stdout.strip(), 'ДЛЯ_АГЕНТІВ.md збігається з інтерпретатором',

@@ -21,7 +21,7 @@ import decimal
 import math
 from decimal import ROUND_HALF_UP, Decimal
 
-VERSION = '1.4'
+VERSION = '1.5'
 MAX_DEPTH = 20_000        # найбільше вкладених викликів (1.3; пропозиція «глибина»): стек виконавців розрахований на MAX_WORK, а
 MAX_DEPTH_OLD = 2000      # 2000 викликів 1.0–1.2 зупиняли рекурсивний розбір програми з вкладеністю MAX_NEST; повтор сліду
 #                           без «ліміти.виклики» рахує межею 2000, як тоді
@@ -1299,6 +1299,43 @@ def narrower(tool, child, parent):
         return False
     # решта шляху — лише вглиб: жодного «..» (суд 4: «..» → «../../..» вважалося підтекою)
     return '..' not in rest.split(os.sep)
+
+
+def host_pattern(scope):
+    """Шаблон хостів у дозволі мережі (1.5, spec/пропозиції/шаблони_хостів.md): «*» — будь-який хост, «*.суфікс» —
+    будь-який піддомен суфікса (сам суфікс — ні); за бажанням «:порт», як у хоста. → (суфікс із крапкою чи '', порт чи
+    None); для звичайного обмеження — None. Шаблон діє, лише коли власник увімкнув «шаблони_хостів» у своїх дозволах:
+    без цього «*» — те саме, що в 1.0–1.4, назва хоста, якого не буває."""
+    import re as _re
+    m = _re.fullmatch(r'\*((?:\.[^\s.:*/@\[\]]+)+)?(?::([0-9]{1,5}))?', scope) if isinstance(scope, str) else None
+    return ((m.group(1) or '').lower(), int(m.group(2)) if m.group(2) else None) if m else None
+
+
+def host_in_pattern(pat, host, port):
+    """Чи підпадає хост (малими літерами, як його дає urlsplit) і порт адреси під шаблон (суфікс, порт): без порту в
+    шаблоні — порти 80/443 (чи жодного в адресі), з портом — лише він; «*.x.y» — піддомени x.y, але не сам x.y."""
+    suffix, pport = pat
+    return (isinstance(host, str) and bool(host) and (not suffix or (host.endswith(suffix) and len(host) > len(suffix)))
+            and (port in (None, 80, 443) if pport is None else port == pport))
+
+
+def host_scope_within(s, g):
+    """Чи обмеження s (хост, хост:порт чи шаблон) — у межах шаблону g. g — не шаблон: ні (там лише точний збіг)."""
+    pg = host_pattern(g)
+    if pg is None:
+        return False
+    ps = host_pattern(s)
+    if ps is not None:                 # шаблон у шаблоні: той самий порт (чи 80/443 під шаблоном без порту) і вужчий суфікс
+        return ((ps[1] == pg[1] or (pg[1] is None and ps[1] in (80, 443)))
+                and (not pg[0] or ps[0] == pg[0] or ps[0].endswith(pg[0])))
+    host, sep, port = s.rpartition(':')
+    if sep and port.isascii() and port.isdigit() and len(port) <= 5 and ':' not in host:
+        port = int(port)
+    else:
+        host, port = s, None
+    if ':' in host or not host:        # IPv6 з портом (::1:8080) чи порожнє — лише точним збігом
+        return False
+    return host_in_pattern(pg, host.lower(), port)
 
 
 def param_names(params):
@@ -3966,12 +4003,67 @@ def _url_ok(it, pos, tool, url):
         parts, port, host = None, -1, None
     allowed = it.caps[tool]
     ok = parts and parts.scheme in ('http', 'https') and '@' not in parts.netloc and (   # і порожній логін «http://@…» (суд 8в)
-        (host in allowed and port in (None, 80, 443)) or f'{host}:{port}' in allowed)
+        _host_allowed(it, tool, host, port) is not None)
     if not ok:
         it.deny(агент=it.agent, назва=tool, адреса=safe(str(u)), причина='хост, порт чи адреса поза печаткою')
         raise NgrError(f'{tool}: «{u}» поза дозволеним ({", ".join(allowed)}; інший порт, ніж 80/443, '
                        f'треба дозволити явно як хост:порт; без логіна в адресі)', pos)
     return parts
+
+
+def _host_allowed(it, tool, host, port):
+    """Чим дозволено хост адреси: 'імʼя' — його названо в печатці (хост із портами 80/443 чи хост:порт), 'шаблон' — лише
+    шаблоном хостів (1.5; діє, коли власник увімкнув «шаблони_хостів»), None — нічим."""
+    allowed = it.caps[tool]
+    if (host in allowed and port in (None, 80, 443)) or f'{host}:{port}' in allowed:
+        return 'імʼя'
+    if it.host_patterns and any(pat is not None and host_in_pattern(pat, host, port) for pat in map(host_pattern, allowed)):
+        return 'шаблон'
+    return None
+
+
+def _owner_names(it, tool, host, port):
+    """Чи власник дозволив цей хост за іменем (а не лише шаблоном) — у своїх дозволах до звуження."""
+    names = it.owner_hosts.get(tool, ())
+    return (host in names and port in (None, 80, 443)) or f'{host}:{port}' in names
+
+
+class _Inner(Exception):
+    """Хост, дозволений лише шаблоном, веде на адресу цього компʼютера чи внутрішньої мережі."""
+
+
+def _ip_public(text):
+    """Чи IP-адреса загальнодоступна: не цей компʼютер, не приватна, локальна, службова чи групова мережа — і те саме
+    для IPv4, загорнутої в IPv6 (::ffff:…, 6to4, Teredo, NAT64)."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(text.partition('%')[0])
+    except ValueError:
+        return False
+    if ip.version == 6:
+        inner = [ip.ipv4_mapped, ip.sixtofour, *(ip.teredo or ())]
+        if ip in ipaddress.ip_network('64:ff9b::/96'):
+            inner.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+        if any(x is not None and not _ip_public(str(x)) for x in inner):
+            return False
+        if ip.ipv4_mapped is not None:
+            return True
+    return ip.is_global and not ip.is_multicast
+
+
+def _public_addrs(host, port):
+    """IP-адреси хоста, дозволеного лише шаблоном: усі мають бути загальнодоступні, інакше _Inner — шаблон не відкриває ні
+    цього компʼютера, ні внутрішньої мережі, хоч би куди вказувало імʼя. Імені тут не розвʼязати — None."""
+    import socket
+    try:
+        infos = socket.getaddrinfo(host, port or 0, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return None
+    ips = list(dict.fromkeys(i[4][0] for i in infos))
+    bad = [ip for ip in ips if not _ip_public(ip)]
+    if bad:
+        raise _Inner(bad[0])
+    return ips
 
 
 NET_CAP, NET_TIME = 1_000_000, 30   # мережа: найбільша відповідь (байтів) і строк усього запиту (с)
@@ -3983,6 +4075,11 @@ def _http(it, pos, tool, url, body=None):
     --розмір символів, обірвана (коротша за Content-Length) і не UTF-8 — помилка, а не тихе обрізання чи U+FFFD, як у
     файл.читати (суд 9; проєкт модулів з git, §14)."""
     parts = _url_ok(it, pos, tool, url)
+    # хост, якого печатка не називає, а дозволяє лише шаблон (1.5): тільки загальнодоступні адреси — шаблон не відкриває
+    # ні цього компʼютера, ні внутрішньої мережі, хоч би куди вказувало імʼя (такий хост печатка має назвати).
+    # Так само — хост, який печатка називає, а власник дозволив лише шаблоном: назвати його мають обоє.
+    guard = it.host_patterns and (_host_allowed(it, tool, parts.hostname, parts.port) == 'шаблон'
+                                  or not _owner_names(it, tool, parts.hostname, parts.port))
     import socket
     import time
     import urllib.parse
@@ -4005,8 +4102,21 @@ def _http(it, pos, tool, url, body=None):
             raise NgrError(f'{tool}: тіло — рядок, список чи словник, а не {kind(body)}', pos)
     lock, live, stop, got, done = threading.Lock(), [], [], {}, threading.Event()
 
-    def connect(*a, **k):                 # копія дескриптора: shutdown нею рве зʼєднання й під TLS (SSLSocket забирає
-        s = socket.create_connection(*a, **k)   # сам сокет), а номер дескриптора чужому зʼєднанню не дістанеться
+    def connect(addr, *a, **k):           # копія дескриптора: shutdown нею рве зʼєднання й під TLS (SSLSocket забирає
+        # сам сокет), а номер дескриптора чужому зʼєднанню не дістанеться
+        ips = _public_addrs(*addr[:2]) if guard and str(addr[0]).lower() == parts.hostname else None
+        if ips:                           # зʼєднання — саме з перевіреною адресою: друга відповідь DNS її не підмінить
+            err = None
+            for ip in ips:
+                try:
+                    s = socket.create_connection((ip, addr[1]), *a, **k)
+                    break
+                except OSError as e:
+                    err = e
+            else:
+                raise err
+        else:                             # хост названо в печатці — як завжди; запит через проксі власника — до проксі
+            s = socket.create_connection(addr, *a, **k)
         with lock:
             if stop:                      # строк минув, поки зʼєднувалися, — нічого не надсилаємо
                 s.close()
@@ -4030,6 +4140,8 @@ def _http(it, pos, tool, url, body=None):
 
     def work():                           # увесь запит — в окремому потоці: строк тримає й DNS, і TLS, і заголовки
         try:
+            if guard:                     # і тоді, коли запит піде через проксі (адресу імені там вирішує проксі)
+                _public_addrs(parts.hostname, parts.port)
             with urllib.request.build_opener(NoRedirect, Http, Https).open(req, timeout=NET_TIME) as r:
                 raw = r.read(NET_CAP + 1)
                 got['тіло'], got['бракує'] = raw, r.length if len(raw) <= NET_CAP else None
@@ -4062,6 +4174,12 @@ def _http(it, pos, tool, url, body=None):
     e = got.get('помилка')
     if isinstance(e, NgrError):
         raise e
+    if isinstance(e, _Inner):             # відмова за правами, а не збій мережі: «заборонено» у слід, квота не списана
+        it.deny(агент=it.agent, назва=tool, адреса=safe(str(url.v)),
+                причина=f'хост дозволено лише шаблоном, а він веде на адресу {e} — цього компʼютера чи внутрішньої мережі')
+        raise NgrError(f'{tool}: «{url.v}» — хост дозволено лише шаблоном (у печатці чи в дозволах власника), а він веде '
+                       f'на адресу цього компʼютера чи внутрішньої мережі; шаблон таких адрес не відкриває — такий хост '
+                       f'мають назвати і печатка, і власник', pos)
     if e is not None:
         raise NgrError(f'{tool}: {e}', pos)
     raw, cap = got['тіло'], f'{NET_CAP:_}'.replace('_', ' ')
@@ -5591,10 +5709,12 @@ TOOLS = {
                   True, 'тека', t_db_write),
     'мережа.взяти': (1, '🜔взяти url → рядок', 'HTTP GET (відповідь до 1 000 000 байтів — 10⁶, не МіБ; більша, обірвана '
                      'чи не UTF-8 — помилка; 30 с; адреса — повністю в сліді: даними в адресі '
-                     'теж можна поділитися з хостом, тож дозволяйте лише хости, яким довіряєте)', True, 'хост', t_fetch),
+                     'теж можна поділитися з хостом, тож дозволяйте лише хости, яким довіряєте; шаблон хостів 「взяти:*」 '
+                     'чи 「взяти:*.x.y」 діє лише з «шаблони_хостів»: true у дозволах власника й не відкриває адрес цього '
+                     'компʼютера та внутрішньої мережі)', True, 'хост', t_fetch),
     'мережа.послати': (2, '🜔послати url тіло → рядок', 'HTTP POST: тіло-рядок — як текст, список чи словник — як JSON; '
                        'відповідь до 1 000 000 байтів — 10⁶, не МіБ (більша, обірвана чи не UTF-8 — помилка), 30 с '
-                       '(окремий дозвіл: надсилання даних назовні)', True, 'хост', t_send),
+                       '(окремий дозвіл: надсилання даних назовні; шаблон хостів — як у взяти)', True, 'хост', t_send),
     'процес': (1, '🜔процес 【「git」 「status」】 → вивід', 'запустити команду з печатки без оболонки (60 с, вивід до '
                '1 МБ; не 0 — помилка). Дозвіл — початок команди: 「процес:git status」 не дає git push. Команда діє з правами '
                'процесу: межі тек Nigredo на неї не діють (git, make, npm у теці, куди можна писати, — довільний код; команда, що '
@@ -5941,6 +6061,8 @@ def read_allowlist(path, cwd=None, prog=None, approval=None, author=None):
         per_prog = per_programs(data)
         per_auth = per_authors(data)         # «для_авторів» (фаза 6.3): права програмам із цілим підписом ключа
         sources_of(data, {})                 # «джерела_модулів» — лише відомої форми (модулі з git, §4.2)
+        if not isinstance(data.get('шаблони_хостів', False), bool):    # 1.5: вимикач шаблонів хостів — лише true/false
+            raise ValueError('«шаблони_хостів» має бути true або false')
         # теки запису — з УСІХ записів власника, а не лише цієї теки (суд 8в: програма з теки C, якій дано писати в
         # A/вхідні, клала туди програму — і та діставала права теки A); схвалені програми — теж записи власника
         writable = [split_quota(e)[0].partition(':')[2].strip()
@@ -6339,13 +6461,15 @@ def _load_allowlist(narrow, cwd, prog, approval=None, author=None):
         if author and author in per_authors(data):
             source += f'; права з підпису автора «{safe(per_authors(data)[author].get("імʼя", ""))}» ({author[:24]}…)'
         sources = sources_of(data, DEFAULT_SOURCES)
+        patterns = data.get('шаблони_хостів') is True       # форму перевірив read_allowlist
     else:
         owner, source = list(DEFAULT_ALLOWED), '(файлу власника немає: лише іграшкові інструменти)'
         sources = dict(DEFAULT_SOURCES)
+        patterns = False
     quotas, full = owner_quotas(owner), list(owner)
     if narrow:                         # звуження: права — спільні; квоти власника лишаються, свої — додаються (суд 8)
-        extra = read_allowlist(narrow)
-        kept = [a for a in extra if not check_allowlist(parse_caps(split_quota(a)[0]), owner, '/')]
+        extra = read_allowlist(narrow)  # шаблони хостів вмикає лише власник: звуження їх не вмикає й не вимикає
+        kept = [a for a in extra if not check_allowlist(parse_caps(split_quota(a)[0]), owner, '/', patterns)]
         quotas += owner_quotas(kept)
         owner = [split_quota(a)[0] for a in kept]
         source += f'; звужено {narrow}'
@@ -6356,6 +6480,7 @@ def _load_allowlist(narrow, cwd, prog, approval=None, author=None):
         sources = {h: b for h, b in sources.items() if h in narrow_src}
     allowed = Allowed(owner, quotas, full)
     allowed.sources = sources
+    allowed.patterns = patterns
     return allowed, source
 
 
@@ -6367,6 +6492,19 @@ class Allowed(list):
         self.quotas = list(quotas)
         self.full = list(items if full is None else full)
         self.sources = dict(DEFAULT_SOURCES)    # «джерела_модулів» після звуження (модулі з git, §4.2)
+        self.patterns = False                   # «шаблони_хостів»: true — у дозволах власника (1.5): «*» і «*.суфікс» діють
+
+
+def owner_host_names(allowed):
+    """Хости, які власник дозволив за іменем, а не шаблоном (1.5), — {інструмент: {обмеження}}; з його власних дозволів
+    до звуження: --дозволи лише звужує, тож назвати хост замість власника не може."""
+    out = {}
+    for a in getattr(allowed, 'full', allowed):
+        name, _, scope = split_quota(canon_perm(a))[0].partition(':')
+        name, scope = name.strip(), scope.strip()
+        if TOOLS.get(name, (0, '', '', False, ''))[4] == 'хост' and scope and host_pattern(scope) is None:
+            out.setdefault(name, set()).add(scope)
+    return out
 
 
 def owner_quotas(allowed):
@@ -6486,6 +6624,34 @@ def delegations(prog):
     return out
 
 
+def seal_host_patterns(prog):
+    """Шаблони хостів (1.5) у печатках програми, її субагентів і модулів: [«інструмент:шаблон»] без повторів."""
+    seals = [prog[2][0][3] if prog[2] and prog[2][0][0] == 'seal' else {}] + [child for _, child, _ in delegations(prog)]
+    return sorted({f'{t}:{sc}' for caps in seals for t, scs in caps.items()
+                   if TOOLS.get(t, (0, '', '', False, ''))[4] == 'хост' for sc in scs if host_pattern(sc) is not None})
+
+
+def host_pattern_text(entry):
+    """«мережа.взяти:*.x.y:8443» словами — для --печатка й попереджень."""
+    t, _, sc = entry.partition(':')
+    suffix, port = host_pattern(sc)
+    return (f'{t} → 「{safe(sc)}」 — ' + (f'будь-який піддомен «{safe(suffix[1:])}»' if suffix else 'будь-який хост')
+            + (f', порт {port}' if port is not None else ', порти 80/443'))
+
+
+def host_pattern_warnings(prog, allowed):
+    """Попередження про шаблони хостів у печатках (1.5): що вони відкривають і чи ввімкнув їх власник."""
+    pats = seal_host_patterns(prog)
+    if not pats:
+        return []
+    return [f'ШАБЛОН ХОСТІВ: {"; ".join(host_pattern_text(e) for e in pats)}. Програма зможе звернутися до кожного такого '
+            f'хоста й винести туди дані (в адресі чи тілі запиту); адрес цього компʼютера й внутрішньої мережі шаблон не '
+            f'відкриває. ' + (
+                'Власник шаблони ввімкнув («шаблони_хостів»: true у дозволах власника)' if getattr(allowed, 'patterns', False)
+                else 'Власник шаблонів НЕ вмикав («шаблони_хостів»: true у дозволах власника): без цього «*» — лише назва '
+                     'хоста, якого не буває, і кожен такий запит — відмова')]
+
+
 def check_program(prog, allowed, cwd):
     """Печатка й печатки ВСІХ субагентів ⊆ дозволи власника; кожен субагент ⊆ батька за справжніми шляхами."""
     missing = check_allowlist(prog[2][0][3], allowed, cwd)
@@ -6535,8 +6701,10 @@ def author_takes(prog, without, allowed, cwd):
     return out
 
 
-def check_allowlist(caps, allowed, cwd):
-    """Печатка ⊆ дозволи власника. Теки — вкладеність, хости й агенти — точний збіг."""
+def check_allowlist(caps, allowed, cwd, patterns=None):
+    """Печатка ⊆ дозволи власника. Теки — вкладеність, хости й агенти — точний збіг; коли власник увімкнув шаблони хостів
+    (patterns; без аргументу — як каже сам allowed), хост чи шаблон печатки — ще й у межах шаблону власника."""
+    patterns = getattr(allowed, 'patterns', False) if patterns is None else patterns
     granted = {}
     for a in allowed:
         name, _, scope = split_quota(a)[0].partition(':')      # квота власника діє під час виконання
@@ -6564,7 +6732,7 @@ def check_allowlist(caps, allowed, cwd):
                 elif TOOLS[tool][4] == 'команда':
                     ok = ok or cmd_within(s, g)
                 else:
-                    ok = ok or s == g
+                    ok = ok or s == g or bool(patterns and TOOLS[tool][4] == 'хост' and host_scope_within(s, g))
             if not ok:
                 missing.append(f'{tool}:{s}')
     return missing
@@ -6588,6 +6756,8 @@ class Interp:
         self.steps_left, self.cwd = steps, os.path.abspath(cwd)
         self.out = out or sys.stdout
         self.memory, self.agent, self.caps, self.seal_caps = {}, 'головний', {}, {}
+        self.host_patterns = False         # власник увімкнув шаблони хостів (1.5): «*» і «*.суфікс» у дозволах мережі діють
+        self.owner_hosts = {}              # і тоді — хости, які власник назвав сам: {інструмент: {хост чи хост:порт}}
         self.caps_under = (None, ())       # (права, печатки модулів, якими їх уже звужено): виклик функції модуля
         self.modules = {}      # справжній шлях модуля → його імена (модуль виконується один раз)
         self.pc = 1.0          # впевненість контексту керування: усе, що створено тут, не впевненіше
@@ -6659,7 +6829,10 @@ class Interp:
             import urllib.parse
             try:
                 u = urllib.parse.urlsplit(a0)
-                return scope in (u.hostname, f'{u.hostname}:{u.port}')
+                if scope in (u.hostname, f'{u.hostname}:{u.port}'):
+                    return True
+                pat = host_pattern(scope) if self.host_patterns else None    # квота на шаблон — усі його хости разом (1.5)
+                return pat is not None and host_in_pattern(pat, u.hostname, u.port)
             except ValueError:
                 return False
         if kind_ in ('імʼя', 'функція'):        # функція моста — точна назва (суд 11: квота «python:…≤N» не рахувалась)
@@ -8409,7 +8582,7 @@ def seal_info(prog, allowed, source, cwd, dir_extra=None, prog_extra=None, autho
             'підпис': ({'ключ': author_info['ключ'], 'цілий': True, 'імʼя': author_info['імʼя'],
                         'права': [safe(x) for x in author_info['права']],
                         'бере': [safe(x) for x in author_info.get('бере', [])]} if author_info else None),
-            'попередження': lookalike_warnings(prog) + seal_warnings(prog, cwd) + (
+            'попередження': lookalike_warnings(prog) + seal_warnings(prog, cwd) + host_pattern_warnings(prog, allowed) + (
                 [ADDR_WARNING] if any(m.get('з_мережі') for m in mods) else []) + (
                 [f'права з підпису автора («{safe(str(author_info["імʼя"]))}»), без яких печатці бракувало б: '
                  f'{", ".join(safe(x) for x in author_info["бере"])} — їх дає ключ, а не тека чи схвалення: копія цього '
@@ -8504,7 +8677,8 @@ def approval_report(prog, approval, allowed, source, cwd, dir_extra, prog_extra,
                 perms.append(perm)
             else:
                 have.append(perm)
-            if (TOOLS[t][4] == 'тека' and shown == '/') or (t == 'процес' and os.path.basename(sc.split(' ')[0]) in INTERPRETERS):
+            if ((TOOLS[t][4] == 'тека' and shown == '/') or (t == 'процес' and os.path.basename(sc.split(' ')[0]) in INTERPRETERS)
+                    or (TOOLS[t][4] == 'хост' and host_pattern(sc) is not None)):      # шаблон хостів (1.5) — теж широке право
                 risky.append(perm)
     mods = list(walk_imports(prog))
     about = f' (sha256 програми й {len(mods)} модулів)' if mods else ' (sha256 програми — той самий, що в сліді)'
@@ -8854,6 +9028,11 @@ def cheatsheet():
            'і в `--печатка`, `--розбір` та сліді показано саме повні.', '',
            'Дозвіл для файлів — тека (і все в ній); для мережі — хост (порти 80/443) або `хост:порт`;',
            'для агента — імʼя з реєстру. Теку власника (`~/.nigredo`) дозволити не можна.',
+           'Шаблон хостів (1.5): `「взяти:*」` — будь-який хост, `「взяти:*.x.y」` — будь-який піддомен x.y (сам x.y — ні),',
+           'з портом — `「взяти:*:8080」`; так само `послати`. Діє, лише коли власник дозволив такий самий (чи ширший) шаблон',
+           'і ввімкнув у своїх дозволах `"шаблони_хостів": true`; без вимикача `*` — просто назва хоста, якого не буває.',
+           'Шаблон не відкриває адрес цього компʼютера й внутрішньої мережі (такий хост мають назвати і печатка, і власник);',
+           'переадресації заборонено, як і раніше. Модуль чи субагент під шаблоном пише той самий шаблон дослівно.',
            'Тести мовою: файл `*.тест.ngr` — програма з печаткою й перевірками `🜍 x λv умова` (один файл — один тест);',
            '`ngr --тести тека` — кожен окремим процесом; пройшов — код 0 і хоча б одна `🜍`, жодної провальної (навіть під',
            '☂) чи сумнівної. Тести діють по-справжньому (у межах печатки); з тек, куди програмам можна писати, не беруться.',
@@ -9077,6 +9256,8 @@ def cheatsheet_short():
              '‖ список λx 🜔інструмент … — паралельно: тіло — рівно один виклик (не запис, не жереб); аргументи — по черзі.',
              '☂ ловить помилки програми, але не вичерпання лімітів (--кроки, --розмір, «число завелике»).',
              'Квота: 「взяти:api.x≤100」, 「агент:аналітик≤5」, 「жереб≤3」 — не більше N викликів за запуск (понад — помилка).',
+             'Шаблон хостів: 「взяти:*」, 「взяти:*.x.y」, 「взяти:*:8080」 — лише з «шаблони_хостів»: true у дозволах власника;',
+             'адрес цього компʼютера й внутрішньої мережі шаблон не відкриває.',
              '(повні назви файл.читати, мережа.взяти — синоніми). Поза печаткою — помилка до запуску.',
              'Рядок 「…」 (\\n \\」), список 【…】, словник 『к з …』, блок 《…》, коментар ※, так/ні/ніщо ● ○ ∅, мінус ¯5.',
              'До запуску ловляться: типи (＋ рядка й числа, умова не ●/○…), невідомі імена, арність, небезпечні регулярки.',
@@ -10349,6 +10530,7 @@ def _main(argv, opts, it, value):
         trace.limit, trace.stop = float('inf'), (end.get('№', 0), str(end['повідомлення'])[2:])
     code = 0
     shown_args = [a.encode('utf-8', 'surrogateescape').decode('utf-8', 'backslashreplace') for a in prog_args]
+    host_pats = seal_host_patterns(prog) if prog else []
     try:
         trace('початок', версія=VERSION, інтерпретатор=INTERP_SHA, програма=safe(path.encode('utf-8', 'surrogateescape').decode('utf-8', 'backslashreplace')),
               sha256=sha, аргументи=shown_args,
@@ -10357,7 +10539,9 @@ def _main(argv, opts, it, value):
               ліміти={'кроки': opts['steps'], 'розмір': opts['size'], 'слід': opts['tsize'], 'зерно': opts['seed'],
                       'облік': opts.get('cost', 'робота'), **limits_calls(opts)},
               **({'код': src} if path == '<-e>' else {}), **({'повтор': safe(os.path.realpath(opts['replay']))} if replay else {}),
-              **({'підпис': {'ключ': author, 'імʼя': author_info['імʼя']}} if author else {}))
+              **({'підпис': {'ключ': author, 'імʼя': author_info['імʼя']}} if author else {}),
+              # шаблони хостів (1.5) — лише коли вони є в печатках і власник їх увімкнув: решта слідів — як у 1.4
+              **({'шаблони_хостів': host_pats} if host_pats and getattr(allowed, 'patterns', False) and not replay else {}))
         if shown_args != prog_args:
             trace('відмова', причина='аргумент — не UTF-8 (неповний символ)')
             print('✗ аргумент програми — не UTF-8 (неповний символ); запуск відхилено', file=sys.stderr)
@@ -10371,9 +10555,14 @@ def _main(argv, opts, it, value):
             print(f'✗ печатка просить більше, ніж дозволив власник: {", ".join(missing)}\n'
                   f'  дозволи власника: {source}', file=sys.stderr)
             return 3
+        if host_pats and not replay and not getattr(allowed, 'patterns', False):
+            print(f'⚠ у печатці шаблон хостів ({", ".join(safe(e) for e in host_pats)}), а власник шаблонів не вмикав '
+                  f'(«шаблони_хостів»: true у його дозволах): без цього «*» — лише назва хоста, якого не буває, і кожен '
+                  f'такий запит — відмова', file=sys.stderr)
         interp = Interp(trace, seed=opts['seed'], steps=opts['steps'], cwd=cwd, argv=prog_args,
                         protected=paths + [tp + '.дані' for tp in paths], max_size=opts['size'], cost=opts.get('cost', 'робота'),
                         calls=opts.get('calls', MAX_DEPTH))
+        interp.host_patterns, interp.owner_hosts = getattr(allowed, 'patterns', False), owner_host_names(allowed)
         owner_q = Caps()
         for t, sc, q in owner_quotas(allowed):      # кілька квот на те саме — діє менша (суд 8)
             owner_q.quotas[(t, sc)] = min(q, owner_q.quotas.get((t, sc), q))
@@ -10582,6 +10771,7 @@ def repl_main(opts):
                 interp = Interp(trace, seed=opts['seed'], steps=opts['steps'], cwd=cwd, argv=[],
                                 protected=paths + [tp + '.дані' for tp in paths], max_size=opts['size'])
                 interp.os_mode = 'repl'         # замка ОС у сеансі немає (v1) — і слід це каже (суд 11)
+                interp.host_patterns, interp.owner_hosts = getattr(allowed, 'patterns', False), owner_host_names(allowed)
                 owner_q = Caps()
                 for t, sc, q in owner_quotas(allowed):
                     owner_q.quotas[(t, sc)] = min(q, owner_q.quotas.get((t, sc), q))

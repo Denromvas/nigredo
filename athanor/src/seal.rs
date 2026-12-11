@@ -135,6 +135,12 @@ fn read_allowlist(path: &str, cwd: Option<&str>, prog: Option<&str>, approval: O
                                                          && matches!(v, P::Str(b, false) if mirror_simple(b))) => {}
         Some(_) => return back("джерела_модулів — еталон"),
     }
+    // «шаблони_хостів» (1.5): вимикач шаблонів хостів — лише true чи false. Програму з мережею й так виконує еталон,
+    // тож сам шаблон тут нічого не важить; але криве значення — відмова еталона всім програмам, тож і воно — до нього
+    match get(kv, "шаблони_хостів") {
+        None | Some(P::Bool(_)) => {}
+        Some(_) => return back("шаблони_хостів — еталон"),
+    }
     let mut writable = Vec::new();
     let mut all: Vec<String> = lst.clone();
     for x in per_dir.iter().map(|(_, x)| x).chain(per_prog.iter().map(|(_, x)| x)).chain(per_auth.iter()) {
