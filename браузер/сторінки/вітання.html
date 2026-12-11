@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Оглядач Nigredo</title>
+<style>body { font-family: sans-serif }</style>
+<script>document.title = "цей скрипт оглядач не виконує";</script>
+</head>
+<body>
+<h1>Оглядач Nigredo</h1>
+<p>Цю сторінку показує браузер, написаний мовою <b>Nigredo</b>. Він сам розбирає HTML у дерево,
+верстає його на сітці символів і малює <i>знімок вікна</i>. JavaScript і CSS автора не виконуються.</p>
+
+<h2>Що він уміє</h2>
+<ul>
+  <li>заголовки, абзаци, <b>жирний</b>, <i>курсив</i>, <code>код</code> і <mark>виділене</mark>;</li>
+  <li>списки з крапками й номерами, вкладені списки;</li>
+  <li>таблиці з рамкою і без неї;</li>
+  <li>посилання з номерами: наберіть номер, і оглядач перейде.</li>
+</ul>
+
+<h2>Таблиця</h2>
+<table border="1">
+  <caption>Частини оглядача</caption>
+  <tr><th>Частина</th><th>Файл</th><th>Що робить</th></tr>
+  <tr><td>Адреси</td><td><code>рушій/адреса.ngr</code></td><td>розбирає адресу й зводить відносні посилання за RFC 3986</td></tr>
+  <tr><td>Дерево</td><td><code>рушій/html.ngr</code></td><td>лексеми HTML, сутності, неявні закриття тегів, приховані елементи</td></tr>
+  <tr><td>Верстка</td><td><code>рушій/верстка.ngr</code></td><td>блоки, рядки з переносом слів, списки, таблиці, форми</td></tr>
+  <tr><td>Показ</td><td><code>рушій/показ.ngr</code></td><td>текст для термінала і знімок вікна в SVG</td></tr>
+</table>
+
+<h2>Код</h2>
+<pre>
+🜂 「привітати」 【】
+» 「Привіт, світе!」
+</pre>
+
+<blockquote><p>Програма Nigredo не має прихованих прав: усе, що їй можна, написано в першому рядку.</p></blockquote>
+
+<h2>Куди піти</h2>
+<ol>
+  <li><a href="друга.html">Друга сторінка</a> у тій самій теці</li>
+  <li><a href="https://github.com/Denromvas/nigredo">Репозиторій Nigredo на GitHub</a></li>
+  <li><a href="mailto:hello@example.com">Лист</a> (такі адреси оглядач не відкриває)</li>
+</ol>
+
+<form>
+  <input type="text" placeholder="Пошук"> <input type="checkbox" checked> лише заголовки
+  <select><option>українська</option><option selected>English</option></select>
+  <button>Шукати</button>
+</form>
+
+<details><summary>Сховане під згортком</summary><p>Цей текст видно лише в розгорнутому згортку.</p></details>
+<div hidden>Цей блок прихований атрибутом hidden.</div>
+<hr>
+<p><small>Сторінка-приклад з теки <code>сторінки/</code>, відкривається як <code>тека:/вітання.html</code>.</small></p>
+</body>
+</html>
