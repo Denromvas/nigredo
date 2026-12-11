@@ -12,7 +12,13 @@
 викликів) і через імена не в NFC (лексер еталона зводить їх до NFC, мова цього не вміє). Невидиме в тексті помилки (ключ словника, шлях) еталон показує
 сам (↵, ⟨U+…⟩), а парсер лишає як є — показ робить виконавець, тож тексти порівнюються після того самого показу.
 
-  python3 самохостинг/звірити.py [--парсер] [-j 3] [--до N] [--від N] [--корінь РЕПО] [--кроки N] [--перелік ПІДСУМОК] [шляхи…]
+Виконання (`--виконання`, крок 6): `виконати.ngr` розбирає програму парсером на Nigredo й виконує на дереві (`виконавець.ngr`);
+порівнюється вивід програми і текст помилки після «✗ » (місце, модуль, префікс циклу) з тим, що дає еталон
+(`interpreter/ngr.py`, тека власника порожня — лише оракул, жереб, час). Окремо лічаться: програми, яких еталон не запускає
+(помилка до запуску, код 2–3); зупинки на межах (кроки, «сумарно створено», глибина — межі виконавця й гостя різні); те, чого
+виконавець не вміє (інструменти 🜔, субагенти 🜁, ‖ — каже до запуску).
+
+  python3 самохостинг/звірити.py [--парсер | --виконання] [-j 3] [--до N] [--від N] [--корінь РЕПО] [--кроки N] [--перелік ПІДСУМОК] [шляхи…]
 
 Вихід: 0 — порівняно й розбіжностей немає; 1 — є розбіжності; 2 — порожня звірка."""
 import argparse
@@ -40,7 +46,11 @@ NGR = next((str(p) for p in sorted((ROOT / 'athanor' / 'target').glob('*/release
 
 SIZE = [50000000]
 CMD = [NGR]
-MODE = ['токени']             # або «дерево» (--парсер)
+MODE = ['токени']             # або «дерево» (--парсер), «виконання» (--виконання)
+REF = [sys.executable, str(ROOT / 'interpreter' / 'ngr.py')]
+# зупинки на межах: у гостя й виконавця вони різні (виконавець сам витрачає кроки, памʼять і глибину), тож не порівнюються
+LIMITS = ('кроків', 'сумарно створено', 'надто глибока рекурсія', 'вкладене надто глибоко', 'значення завелике', 'число завелике',
+          '--розмір', 'вкладених викликів', 'рівнів вкладення', 'слід перевищив')
 LEX = threading.Lock()         # таблиці еталона вантажаться ліниво й не для кількох потоків
 
 
@@ -208,6 +218,74 @@ def same(a, b):
     return ''
 
 
+def error_line(text):
+    """Текст помилки після «✗ » (перший такий рядок stderr) або None."""
+    for line in text.splitlines():
+        if line.startswith('✗ '):
+            return line[2:]
+    return None
+
+
+def run_one(prog, src, work, steps):
+    """--виконання: вивід і текст помилки еталона проти виконавця на Nigredo."""
+    try:
+        with LEX:
+            toks = nigredo.lex(src)
+    except (nigredo.StaticError, RecursionError):
+        return prog, 'відкинуто', '', 0, 0
+    if any(p.startswith('github.com/') or '#' in p for p in after_import(toks)):
+        return prog, 'з мережі', '', 0, 0
+    t0 = time.perf_counter()
+    try:
+        r0 = subprocess.run([*REF, '--кроки', '20000000', prog], capture_output=True, stdin=subprocess.DEVNULL, timeout=120,
+                            cwd=os.path.dirname(prog), env=dict(os.environ, NIGREDO_HOME=str(work / 'порожній')))
+    except subprocess.TimeoutExpired:
+        return prog, 'межі', 'еталон: понад 120 с', 0, 0
+    tp = time.perf_counter() - t0
+    out0, err0 = r0.stdout.decode('utf-8', 'replace'), r0.stderr.decode('utf-8', 'replace')
+    if r0.returncode not in (0, 1):
+        return prog, 'відкинуто' if r0.returncode in (2, 3) else 'еталон', f'код {r0.returncode}', tp, 0
+    want_e = error_line(err0) if r0.returncode else None
+    if want_e is not None and any(x in want_e for x in LIMITS):
+        return prog, 'межі', want_e[:120], tp, 0
+    shutil.rmtree(work / 'вхід')
+    (work / 'вхід').mkdir()
+    put_modules(toks, os.path.dirname(os.path.realpath(prog)), '', work / 'вхід', set())
+    name = os.path.basename(prog)
+    (work / 'вхід' / name).write_text(src, encoding='utf-8')
+    t0 = time.perf_counter()
+    try:
+        r = subprocess.run([*CMD, '--кроки', str(steps), '--розмір', str(SIZE[0]), '--слід-розмір', str(20 * SIZE[0]),
+                            str(work / 'виконати.ngr'), '--', name], capture_output=True, stdin=subprocess.DEVNULL, timeout=600,
+                           env=dict(os.environ, NIGREDO_HOME=str(work / 'в')))
+    except subprocess.TimeoutExpired:
+        return prog, 'межі виконавця', 'понад 600 с', tp, 600
+    tn = time.perf_counter() - t0
+    out, err = r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
+    got_e = error_line(err) if r.returncode else None
+    if r.returncode not in (0, 1) or (r.returncode == 1 and got_e is None):
+        return prog, 'різниця', f'виконавець: код {r.returncode}: {err[:300]}', tp, tn
+    if got_e is not None:
+        m = re.match(r'\d+:\d+ (.*)', got_e, re.S)      # місце ☠ у виконати.ngr — не програми
+        if not m or any(x in got_e for x in LIMITS):
+            if any(x in got_e for x in LIMITS):
+                return prog, 'межі виконавця', got_e[:120], tp, tn
+            return prog, 'різниця', f'виконавець: {got_e[:300]}', tp, tn
+        got_e = m.group(1)
+        if got_e.startswith('не вміє: '):
+            return prog, 'не вміє', got_e[9:].split(' (')[0].split(' ')[0], tp, tn
+        if got_e.startswith('до запуску: ') and 'вище теки програми: її імені цей парсер не знає' in got_e:
+            return prog, 'вище теки', '', tp, tn           # межа парсера, як у --парсер
+        if got_e.startswith('до запуску: ') or got_e.startswith('виконавець: '):
+            return prog, 'різниця', got_e[:400], tp, tn
+    if out == out0 and got_e == want_e:
+        return prog, 'так' if want_e is None else 'та сама помилка', '', tp, tn
+    if out != out0:
+        k = next((i for i, (x, y) in enumerate(zip(out0, out)) if x != y), min(len(out0), len(out)))
+        return prog, 'різниця', f'вивід з символу {k}: еталон {out0[max(0, k - 40):k + 80]!r}, виконавець {out[max(0, k - 40):k + 80]!r}', tp, tn
+    return prog, 'різниця', f'помилка: еталон {want_e!r}\n  виконавець {got_e!r}', tp, tn
+
+
 def one(prog, work, steps):
     raw = open(prog, 'rb').read()
     try:
@@ -216,6 +294,8 @@ def one(prog, work, steps):
         return prog, 'не utf-8', '', 0, 0
     if len(src) > 400000:
         return prog, 'завеликий', '', 0, 0
+    if MODE[0] == 'виконання':
+        return run_one(prog, src, work, steps)
     t0 = time.perf_counter()
     kind, err, toks = 'дерево', '', None
     try:
@@ -295,7 +375,8 @@ def prepare(base):
     work = pathlib.Path(tempfile.mkdtemp(prefix='лексер-', dir=base))
     (work / 'вхід').mkdir()
     (work / 'в').mkdir()
-    for f in ('лексер.ngr', 'токени.ngr', 'парсер.ngr', 'типи.ngr', 'дерево.ngr'):
+    (work / 'порожній').mkdir()
+    for f in ('лексер.ngr', 'токени.ngr', 'парсер.ngr', 'типи.ngr', 'дерево.ngr', 'виконавець.ngr', 'виконати.ngr'):
         shutil.copy(HERE / f, work / f)
     (work / 'в' / 'дозволи.json').write_text(json.dumps({'дозволено': [f'файл.читати:{work}/вхід']}, ensure_ascii=False), encoding='utf-8')
     return work
@@ -312,9 +393,10 @@ def main():
     ap.add_argument('--розмір', type=int, default=50000000, help='межа «сумарно створено» — 20 × це')
     ap.add_argument('--корінь', default=str(ROOT))
     ap.add_argument('--парсер', action='store_true', help='звіряти дерево розбору (парсер.ngr), а не токени')
+    ap.add_argument('--виконання', action='store_true', help='звіряти виконання (виконати.ngr): вивід і текст помилки')
     ap.add_argument('--перелік', default='', help='надрукувати програми з цим підсумком (глибина, «не NFC», «інші перевірки», …)')
     a = ap.parse_args()
-    MODE[0] = 'дерево' if a.парсер else 'токени'
+    MODE[0] = 'виконання' if a.виконання else 'дерево' if a.парсер else 'токени'
     SIZE[0] = a.розмір
     CMD[:] = a.виконавець.split() or CMD
     if a.шляхи:
@@ -332,6 +414,7 @@ def main():
     free = list(works)
     cnt, tp, tn = Counter(), 0.0, 0.0
     typed = [0]
+    reasons = []
     lock = threading.Lock()
 
     def job(p):
@@ -348,6 +431,8 @@ def main():
                 if r == 'так з типами':            # дерево те саме, і помилки типів (вони є) — ті самі
                     r, typed[0] = 'так', typed[0] + 1
                 cnt[r] += 1
+                if r == 'не вміє':
+                    reasons.append(d)
                 tp += x
                 tn += y
                 if r == 'різниця':
@@ -358,7 +443,14 @@ def main():
                     print(f'… {i}/{len(progs)}', flush=True)
     finally:
         shutil.rmtree(base, ignore_errors=True)
-    if a.парсер:
+    if a.виконання:
+        why = Counter(d for d in reasons)
+        print(f'Програм: {len(progs)}; той самий вивід {cnt["так"]}, та сама помилка {cnt["та сама помилка"]}, розбіжностей '
+              f'{cnt["різниця"]}; не порівнювались: виконавець не вміє {cnt["не вміє"]} '
+              f'({", ".join(f"{k} {v}" for k, v in why.most_common())}), межі еталона {cnt["межі"]}, межі виконавця '
+              f'{cnt["межі виконавця"]}, еталон не запускає {cnt["відкинуто"]}, з модулями з мережі {cnt["з мережі"]}, модуль вище теки {cnt["вище теки"]}, '
+              f'код 4 еталона {cnt["еталон"]}, завеликі {cnt["завеликий"]}, не utf-8 {cnt["не utf-8"]}')
+    elif a.парсер:
         print(f'Програм: {len(progs)}; те саме дерево {cnt["так"]} (з них {typed[0]} — з тими самими помилками типів), та сама помилка розбору {cnt["та сама помилка"]}, розбіжностей '
               f'{cnt["різниця"]}; парсер не подужав: глибина {cnt["глибина"]}, імена не в NFC {cnt["не NFC"]}; не '
               f'порівнювались: інші перевірки еталона {cnt["інші перевірки"]}, відкинув лексер еталона {cnt["відкинуто"]}, з '
@@ -367,8 +459,8 @@ def main():
     else:
         print(f'Програм: {len(progs)}; однаково {cnt["так"]}, розбіжностей {cnt["різниця"]}, еталон відкинув {cnt["відкинуто"]}, '
               f'завеликі {cnt["завеликий"]}, не utf-8 {cnt["не utf-8"]}')
-    print(f'Час: еталон {tp:.1f} с, {"парсер" if a.парсер else "лексер"} на Nigredo {tn:.1f} с')
-    sys.exit(2 if not cnt['так'] else 1 if cnt['різниця'] else 0)
+    print(f'Час: еталон {tp:.1f} с, {"виконавець" if a.виконання else "парсер" if a.парсер else "лексер"} на Nigredo {tn:.1f} с')
+    sys.exit(2 if not (cnt['так'] + (cnt['та сама помилка'] if a.виконання else 0)) else 1 if cnt['різниця'] else 0)
 
 
 if __name__ == '__main__':
