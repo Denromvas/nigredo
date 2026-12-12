@@ -29,7 +29,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 NGR = next((str(p) for p in sorted((ROOT / 'athanor' / 'target').glob('*/release/athanor'), key=os.path.getmtime, reverse=True)), 'ngr')
 REF = [sys.executable, str(ROOT / 'interpreter' / 'ngr.py')]
-CODE = ['лексер.ngr', 'парсер.ngr', 'типи.ngr', 'виконавець.ngr', 'виконати.ngr', 'самовідтворення.ngr']
+CODE = ['лексер.ngr', 'парсер.ngr', 'типи.ngr', 'читання.ngr', 'виконавець.ngr', 'виконати.ngr', 'самовідтворення.ngr']
 
 
 def main():

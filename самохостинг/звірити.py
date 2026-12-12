@@ -18,7 +18,12 @@
 (помилка до запуску, код 2–3); зупинки на межах (кроки, «сумарно створено», глибина — межі виконавця й гостя різні); те, чого
 виконавець не вміє (інструменти 🜔, субагенти 🜁, ‖ — каже до запуску).
 
-  python3 самохостинг/звірити.py [--парсер | --виконання] [-j 3] [--до N] [--від N] [--корінь РЕПО] [--кроки N] [--перелік ПІДСУМОК] [шляхи…]
+Права власника (`--права`): `права_власника.ngr` (`права.ngr`) дає список «бракує» — чого з печаток програми, її субагентів і модулів
+власник не дав, — а еталон (`--перевірити --json`, `печатка.бракує`) свій; «дозволено» власника генерується з печаток програми
+(вужче, ширше, синоніми, квоти, «~», шаблони хостів; `--зерно` — інший набір). Окремо лічаться печатки без прав і модулів і
+програми, яких еталон не розбирає.
+
+  python3 самохостинг/звірити.py [--парсер | --виконання | --права [--зерно N]] [-j 3] [--до N] [--від N] [--корінь РЕПО] [--кроки N] [--перелік ПІДСУМОК] [шляхи…]
 
 Вихід: 0 — порівняно й розбіжностей немає; 1 — є розбіжності; 2 — порожня звірка."""
 import argparse
@@ -46,7 +51,8 @@ NGR = next((str(p) for p in sorted((ROOT / 'athanor' / 'target').glob('*/release
 
 SIZE = [50000000]
 CMD = [NGR]
-MODE = ['токени']             # або «дерево» (--парсер), «виконання» (--виконання)
+MODE = ['токени']             # або «дерево» (--парсер), «виконання» (--виконання), «права» (--права)
+RIGHTS_SEED = [0]             # --права: інший набір дозволів власника для тих самих програм (--зерно)
 REF = [sys.executable, str(ROOT / 'interpreter' / 'ngr.py')]
 # зупинки на межах: у гостя й виконавця вони різні (виконавець сам витрачає кроки, памʼять і глибину), тож не порівнюються
 LIMITS = ('кроків', 'сумарно створено', 'надто глибока рекурсія', 'вкладене надто глибоко', 'значення завелике', 'число завелике',
@@ -97,8 +103,9 @@ def own(msg):
 
 
 def canon(n):
-    """Дерево еталона (кортежі Parser) → вигляд, який друкує парсер на Nigredo: [вид, рядок, стовпець, …]. Дозволів печатки й
-    субагента не порівнюємо: їх читає й перевіряє еталон. Висоту тіла λ порівнюємо: її бере межа роботи."""
+    """Дерево еталона (кортежі Parser) → вигляд, який друкує парсер на Nigredo: [вид, рядок, стовпець, …]. Права печатки й
+    субагента (caps: інструмент → обмеження) порівнюємо теж: з них права власника (права.ngr). Висоту тіла λ — теж: її бере
+    межа роботи."""
     k, (line, col) = n[0], n[1]
     if k == 'lit':
         v = n[2]
@@ -116,9 +123,9 @@ def canon(n):
     if k == 'lam':
         return [k, line, col, [p if isinstance(p, str) else ['pat', p[1][0], p[1][1], p[2]] for p in n[2]], canon(n[3]), n[4]]
     if k == 'seal':
-        return [k, line, col, n[2]]
+        return [k, line, col, n[2], {t: list(v) for t, v in n[3].items()}]
     if k == 'deleg':
-        return [k, line, col, n[2], n[3], canon(n[5])]
+        return [k, line, col, n[2], n[3], canon(n[5]), {t: list(v) for t, v in n[4].items()}]
     if k == 'import':           # sha256 і справжній шлях — не будова дерева (парсер на Nigredo хешу не рахує)
         return [k, line, col, n[2], n[3], canon(n[4])]
     raise Skip(f'вузол {k}')
@@ -286,6 +293,102 @@ def run_one(prog, src, work, steps):
     return prog, 'різниця', f'помилка: еталон {want_e!r}\n  виконавець {got_e!r}', tp, tn
 
 
+def owner_grants(prog, cwd, rnd):
+    """--права: «дозволено» власника, згенероване з печаток програми, її субагентів і модулів — то вужче, то ширше, то з
+    іншим записом (синонім, квота, «~», шаблон хостів), то без запису зовсім; і чи ввімкнено шаблони хостів."""
+    seals = [prog[2][0][3] if prog[2] and prog[2][0][0] == 'seal' else {}] + [c for _, c, _ in nigredo.delegations(prog)]
+    home = os.path.expanduser('~')
+    out = []
+    for caps in seals:
+        for t, scs in caps.items():
+            for s in scs or ['']:
+                kind = nigredo.TOOLS.get(t, (0, '', '', False, ''))[4]
+                r = rnd.random()
+                if r < 0.15:
+                    continue
+                g = s
+                if kind == 'тека' and s:
+                    full = os.path.normpath(os.path.join(cwd, s))
+                    g = rnd.choice([full, full, full, os.path.dirname(full), full + '/x', s, '/', full + '/'])
+                    if full.startswith(home + '/') and rnd.random() < 0.2:
+                        g = '~' + full[len(home):]
+                elif kind == 'команда' and s:
+                    g = rnd.choice([s, s, s.split(' ')[0], s + ' --x'])
+                elif kind == 'хост' and s:
+                    host = s.rsplit(':', 1)[0] if ':' in s and s.rsplit(':', 1)[1].isdigit() else s
+                    g = rnd.choice([s, s, '*', '*.' + host.split('.', 1)[-1], '*.' + host, '*:8443', s.upper()])
+                name = nigredo.TOOL_SHORT.get(t, t) if rnd.random() < 0.3 else t
+                e = f'{name}:{g}' if g and rnd.random() > 0.05 else name
+                out.append(e + ('≤7' if rnd.random() < 0.2 else ''))
+    if rnd.random() < 0.15:
+        out.append(f'файл.писати:{cwd}')               # модулі програми — у теці запису
+    if rnd.random() < 0.05:
+        out.append(f'бд.писати:{os.path.dirname(cwd)}')
+    rnd.shuffle(out)
+    return out, rnd.random() < 0.5
+
+
+def run_rights(prog, src, work, steps):
+    """--права: список «бракує» еталона (--перевірити --json, дозволи власника згенеровано) проти права.ngr."""
+    import random
+    try:
+        with LEX:
+            toks = nigredo.lex(src)
+    except (nigredo.StaticError, RecursionError):
+        return prog, 'відкинуто', '', 0, 0
+    if any(p.startswith('github.com/') or '#' in p for p in after_import(toks)):
+        return prog, 'з мережі', '', 0, 0
+    shutil.rmtree(work / 'вхід')
+    (work / 'вхід').mkdir()
+    put_modules(toks, os.path.dirname(os.path.realpath(prog)), '', work / 'вхід', set())
+    name = os.path.basename(prog)
+    copy = work / 'вхід' / name
+    copy.write_text(src, encoding='utf-8')
+    cwd = os.path.realpath(work / 'вхід')
+    try:
+        with LEX:
+            tree = nigredo.parse(src, cwd, str(copy), [], None)
+    except Exception:            # хибна програма: еталон перевіряє права лише розібраної
+        return prog, 'відкинуто', '', 0, 0
+    seals = [tree[2][0][3] if tree[2] and tree[2][0][0] == 'seal' else {}] + [c for _, c, _ in nigredo.delegations(tree)]
+    if not any(seals) and not list(nigredo.walk_imports(tree)):
+        return prog, 'без прав', '', 0, 0
+    grants, patterns = owner_grants(tree, cwd, random.Random(f'{os.path.relpath(prog, ROOT)}#{RIGHTS_SEED[0]}'))
+    home = work / 'власник'
+    (home / 'дозволи.json').write_text(json.dumps({'дозволено': grants, 'шаблони_хостів': patterns}, ensure_ascii=False), encoding='utf-8')
+    t0 = time.perf_counter()
+    r0 = subprocess.run([*REF, '--перевірити', '--json', str(copy)], capture_output=True, stdin=subprocess.DEVNULL, timeout=300,
+                        env=dict(os.environ, NIGREDO_HOME=str(home)))
+    tp = time.perf_counter() - t0
+    try:
+        want_r = json.loads(r0.stdout.decode('utf-8'))
+    except ValueError:
+        return prog, 'відкинуто', f'еталон: код {r0.returncode}: {r0.stderr.decode("utf-8", "replace")[:200]}', tp, 0
+    if not want_r.get('печатка'):
+        return prog, 'відкинуто', '', tp, 0
+    want_m = want_r['печатка']['бракує']
+    t0 = time.perf_counter()
+    r = subprocess.run([*CMD, '--кроки', str(steps), '--розмір', str(SIZE[0]), '--слід-розмір', str(20 * SIZE[0]),
+                        str(work / 'права_власника.ngr'), '--', name, cwd, os.path.realpath(home), os.path.expanduser('~'),
+                        'так' if patterns else 'ні', *grants], capture_output=True, stdin=subprocess.DEVNULL, timeout=600,
+                       env=dict(os.environ, NIGREDO_HOME=str(work / 'в')))
+    tn = time.perf_counter() - t0
+    if r.returncode:
+        err = r.stderr.decode('utf-8', 'replace')
+        if any(x in err for x in LIMITS):
+            return prog, 'межі виконавця', err.strip()[:120], tp, tn
+        return prog, 'різниця', f'код {r.returncode}: {err[:300]}', tp, tn
+    b = json.loads(re.sub(r'⟨U\+([0-9A-F]{4,6})⟩', lambda m: chr(int(m.group(1), 16)), r.stdout.decode('utf-8')))
+    if 'помилка' in b:
+        if 'вище теки програми' in b['помилка']:
+            return prog, 'вище теки', '', tp, tn
+        return prog, 'різниця', f'еталон розібрав, права_власника.ngr: {b["помилка"][:300]}', tp, tn
+    got = [nigredo.safe(x) for x in b['бракує']]
+    if got == want_m:
+        return prog, 'так' if want_m else 'так, усе дано', '', tp, tn
+    return prog, 'різниця', (f'дозволено {json.dumps(grants, ensure_ascii=False)}, шаблони {patterns}\n  еталон {want_m}\n  права.ngr {got}')[:1500], tp, tn
+
+
 def one(prog, work, steps):
     raw = open(prog, 'rb').read()
     try:
@@ -296,6 +399,8 @@ def one(prog, work, steps):
         return prog, 'завеликий', '', 0, 0
     if MODE[0] == 'виконання':
         return run_one(prog, src, work, steps)
+    if MODE[0] == 'права':
+        return run_rights(prog, src, work, steps)
     t0 = time.perf_counter()
     kind, err, toks = 'дерево', '', None
     try:
@@ -376,7 +481,9 @@ def prepare(base):
     (work / 'вхід').mkdir()
     (work / 'в').mkdir()
     (work / 'порожній').mkdir()
-    for f in ('лексер.ngr', 'токени.ngr', 'парсер.ngr', 'типи.ngr', 'дерево.ngr', 'виконавець.ngr', 'виконати.ngr'):
+    (work / 'власник').mkdir()
+    for f in ('лексер.ngr', 'токени.ngr', 'парсер.ngr', 'типи.ngr', 'читання.ngr', 'дерево.ngr', 'виконавець.ngr', 'виконати.ngr',
+              'права.ngr', 'права_власника.ngr'):
         shutil.copy(HERE / f, work / f)
     (work / 'в' / 'дозволи.json').write_text(json.dumps({'дозволено': [f'файл.читати:{work}/вхід']}, ensure_ascii=False), encoding='utf-8')
     return work
@@ -394,9 +501,12 @@ def main():
     ap.add_argument('--корінь', default=str(ROOT))
     ap.add_argument('--парсер', action='store_true', help='звіряти дерево розбору (парсер.ngr), а не токени')
     ap.add_argument('--виконання', action='store_true', help='звіряти виконання (виконати.ngr): вивід і текст помилки')
+    ap.add_argument('--права', action='store_true', help='звіряти права власника (права_власника.ngr) зі списком «бракує» еталона')
+    ap.add_argument('--зерно', type=int, default=0, help='--права: інший набір згенерованих дозволів власника')
     ap.add_argument('--перелік', default='', help='надрукувати програми з цим підсумком (глибина, «не NFC», «інші перевірки», …)')
     a = ap.parse_args()
-    MODE[0] = 'виконання' if a.виконання else 'дерево' if a.парсер else 'токени'
+    MODE[0] = 'права' if a.права else 'виконання' if a.виконання else 'дерево' if a.парсер else 'токени'
+    RIGHTS_SEED[0] = a.зерно
     SIZE[0] = a.розмір
     CMD[:] = a.виконавець.split() or CMD
     if a.шляхи:
@@ -443,7 +553,12 @@ def main():
                     print(f'… {i}/{len(progs)}', flush=True)
     finally:
         shutil.rmtree(base, ignore_errors=True)
-    if a.виконання:
+    if a.права:
+        print(f'Програм: {len(progs)}; той самий список «бракує» {cnt["так"]}, усе в межах в обох {cnt["так, усе дано"]}, '
+              f'розбіжностей {cnt["різниця"]}; не порівнювались: печаток без прав і модулів {cnt["без прав"]}, еталон не '
+              f'розібрав {cnt["відкинуто"]}, з модулями з мережі {cnt["з мережі"]}, модуль вище теки {cnt["вище теки"]}, межі '
+              f'виконавця {cnt["межі виконавця"]}, завеликі {cnt["завеликий"]}, не utf-8 {cnt["не utf-8"]}')
+    elif a.виконання:
         why = Counter(d for d in reasons)
         print(f'Програм: {len(progs)}; той самий вивід {cnt["так"]}, та сама помилка {cnt["та сама помилка"]}, розбіжностей '
               f'{cnt["різниця"]}; не порівнювались: виконавець не вміє {cnt["не вміє"]} '
@@ -459,8 +574,8 @@ def main():
     else:
         print(f'Програм: {len(progs)}; однаково {cnt["так"]}, розбіжностей {cnt["різниця"]}, еталон відкинув {cnt["відкинуто"]}, '
               f'завеликі {cnt["завеликий"]}, не utf-8 {cnt["не utf-8"]}')
-    print(f'Час: еталон {tp:.1f} с, {"виконавець" if a.виконання else "парсер" if a.парсер else "лексер"} на Nigredo {tn:.1f} с')
-    sys.exit(2 if not (cnt['так'] + (cnt['та сама помилка'] if a.виконання else 0)) else 1 if cnt['різниця'] else 0)
+    print(f'Час: еталон {tp:.1f} с, {"права_власника.ngr" if a.права else "виконавець" if a.виконання else "парсер" if a.парсер else "лексер"} на Nigredo {tn:.1f} с')
+    sys.exit(2 if not (cnt['так'] + (cnt['та сама помилка'] if a.виконання else 0) + (cnt['так, усе дано'] if a.права else 0)) else 1 if cnt['різниця'] else 0)
 
 
 if __name__ == '__main__':
