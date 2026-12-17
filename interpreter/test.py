@@ -45,7 +45,8 @@ SQLITE_DBPAGE = _sqlite_has('sqlite_dbpage')
 
 
 def run(args, env):
-    return subprocess.run([*NGR_CMD, *args], capture_output=True, text=True, env=env)
+    return subprocess.run([*NGR_CMD, *args], capture_output=True, text=True, env=env,
+                          stdin=subprocess.DEVNULL)       # stdin — не термінал, хоч тести й запущено з термінала (🜔ввід, 1.6)
 
 
 def header(src, key):
@@ -4408,7 +4409,7 @@ def main():
     mzh_ = json.loads((tmp / 'межа_1.1.jsonl').read_text(encoding='utf-8').split('\n')[0] or '{}') if (tmp / 'межа_1.1.jsonl').exists() else {}
     mzp_ = run(['--повторити', str(tmp / 'межа_1.1.jsonl'), str(mzd_ / 'кроки.ngr')], cenv_)
     check(not mzbad_ and mzw_.returncode == 0 and mzw_.stdout.endswith('300\nкінець\n') and (mzh_.get('ліміти') or {}).get('облік') == 'робота'
-          and mzh_.get('версія') == '1.5' and mzp_.returncode == 0 and 'слід 1.0' not in mzp_.stderr,
+          and mzh_.get('версія') == '1.6' and mzp_.returncode == 0 and 'слід 1.0' not in mzp_.stderr,
           'набір сумісності, межа: слід 1.0, що зупинився на «сумарно створено» чи на --кроки (еталон і Атанор 1.0), повторюється '
           'з тим самим виводом і зупинкою — облік зі сліду; та сама програма в 1.x доходить до кінця, а її слід пише «облік»: «робота»',
           str(mzbad_) + mzw_.stdout[-80:] + mzw_.stderr[-200:] + str(mzh_.get('ліміти')) + mzp_.stderr[-300:])
@@ -4492,7 +4493,7 @@ def main():
     g4_ = run([str(gc_), '--', '9990'], cenv_)
     g5_ = run([str(gc_), '--', '10001'], cenv_)
     check(g1_.returncode == 0 and g1_.stdout == '19990\n' and g2_.returncode == 1 and g2_.stderr.strip().endswith('надто глибока рекурсія: понад 20000 вкладених викликів')
-          and (g2h_.get('ліміти') or {}).get('виклики') == 20000 and g2h_.get('версія') == '1.5'
+          and (g2h_.get('ліміти') or {}).get('виклики') == 20000 and g2h_.get('версія') == '1.6'
           and g3_.returncode == 0 and '✓ повтор збігся' in g3_.stderr and 'межею 2000' not in g3_.stderr
           and g4_.returncode == 0 and g4_.stdout == '9990\n' and g5_.returncode == 1 and 'надто глибока рекурсія' in g5_.stderr,
           'глибина 1.3: 19 990 вкладених викликів — відповідь, 20 001 — «надто глибока рекурсія»; слід пише «ліміти.виклики»: 20000, '
@@ -4504,7 +4505,7 @@ def main():
     g6p_ = re.search(r'слід повтору: (\S+)', g6_.stderr)
     g6h_ = json.loads(pathlib.Path(g6p_.group(1)).read_text(encoding='utf-8').split('\n')[0]) if g6p_ else {}
     g7_ = run(['--повторити', g6p_.group(1), str(m12_ / 'рекурсія.ngr')], cenv_) if g6p_ else g6_
-    check(g6_.returncode == 0 and (g6h_.get('ліміти') or {}).get('виклики') == 2000 and g6h_.get('версія') == '1.5'
+    check(g6_.returncode == 0 and (g6h_.get('ліміти') or {}).get('виклики') == 2000 and g6h_.get('версія') == '1.6'
           and g7_.returncode == 0 and '✓ повтор збігся' in g7_.stderr and 'межею 2000 викликів' in g7_.stderr,
           'глибина 1.3: слід повтору старого сліду пише «ліміти.виклики»: 2000 — і сам повторюється тією самою межею',
           g6_.stderr[-300:] + str(g6h_.get('ліміти')) + g7_.stderr[-300:])
@@ -4531,8 +4532,8 @@ def main():
                                           '(рівні — сума висот тіл активних викликів)')
           and h3_.returncode == 0 and h3_.stdout == '19000\n'
           and h4j_.get('функції') == [{'імʼя': 'важке', 'рядок': 2, 'висота': 24}, {'імʼя': 'глибше', 'рядок': 3, 'висота': 5}]
-          and h5j_.get('версія') == '1.5' and h5j_.get('межа_викликів') == 20000
-          and 'версія сліду 1.5; межа вкладених викликів 20000' in h5j_.get('повідомлення', '')
+          and h5j_.get('версія') == '1.6' and h5j_.get('межа_викликів') == 20000
+          and 'версія сліду 1.6; межа вкладених викликів 20000' in h5j_.get('повідомлення', '')
           and h6j_.get('межа_викликів') == 2000 and 'межа вкладених викликів 2000 (поля в сліді немає: 1.0–1.2)' in h6j_.get('повідомлення', ''),
           'глибина 1.3: тіло на 27 рівнів — 7407 викликів (аргумент 7406), зупинка називає межу й 7408-й виклик; винесене в названу функцію — '
           '19 000; --перевірити --json показує висоти; --перевірити-слід — версію й межу викликів (слід 1.2 — 2000)',
@@ -4938,6 +4939,108 @@ def main():
           'квота шаблону — печатки й власника — рахує всі хости разом; переадресації заборонено й під шаблоном',
           hp1_.stdout + hp1_.stderr + hp2_.stdout + hp2_.stderr + str(Hits.seen))
     hsrv_.shutdown()
+
+    # 1.6, 🜔ввід (spec/пропозиції/потреби_оглядача.md): рядок, який людина набрала в терміналі. Термінал тут — псевдотермінал
+    # (pty): stdin процесу — справжній tty, stdout і stderr — труби. Атанор програму з ввід віддає еталону (exec, stdin той самий).
+    try:
+        import pty as pty_
+    except ImportError:
+        pty_ = None
+
+    def tty_(args, typed, env_, timeout_=60):
+        m_, s_ = pty_.openpty()
+        p_ = subprocess.Popen([*NGR_CMD, *args], stdin=s_, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env_)
+        os.close(s_)
+        try:
+            for chunk in typed:
+                time.sleep(0.5)
+                os.write(m_, chunk)
+            out_, err_ = p_.communicate(timeout=timeout_)
+        except subprocess.TimeoutExpired:
+            p_.kill()
+            out_, err_ = p_.communicate()
+        finally:
+            os.close(m_)
+        return subprocess.CompletedProcess(args, p_.returncode, out_.decode('utf-8', 'replace'), err_.decode('utf-8', 'replace'))
+    vd_ = tmp / 'ввід'
+    vd_.mkdir()
+    vh_ = tmp / 'власник_ввід'
+    vh_.mkdir()
+    (vh_ / 'дозволи.json').write_text(json.dumps({'дозволено': ['ввід', 'жереб', 'час']}, ensure_ascii=False), encoding='utf-8')
+    venv_ = dict(env, NIGREDO_HOME=str(vh_))
+    (vd_ / 'привіт.ngr').write_text('🜂 「спитати імʼя й привітати」 【「ввід」】\n← імʼя 🜔ввід 「Як вас звати? 」\n'
+                                    '» ¿ ＝ імʼя ∅ 「Добре, без імені.」 〔Привіт, {імʼя}!〕\n', encoding='utf-8')
+    (vd_ / 'обробник.ngr').write_text('🜂 「без людини — обробник」 【「ввід」】\n» ☂ 🜔ввід 「?」 λп 〔без людини: {п}〕\n',
+                                      encoding='utf-8')
+    if pty_ is None:
+        print('⚠ 1.6, 🜔ввід: на цій машині немає pty — перевірено лише відмови без термінала')
+    else:
+        vt_ = tmp / 'ввід.jsonl'
+        v1_ = tty_(['--слід', str(vt_), str(vd_ / 'привіт.ngr')], ['Денис\n'.encode()], venv_)
+        vrecs_ = [json.loads(x) for x in vt_.read_text(encoding='utf-8').split('\n') if x] if vt_.exists() else []
+        vtool_ = [r for r in vrecs_ if r.get('подія') == 'інструмент']
+        v2_ = run(['--повторити', str(vt_), str(vd_ / 'привіт.ngr')], venv_)
+        v3_ = run(['--перевірити-слід', str(vt_), str(vd_ / 'привіт.ngr')], venv_)
+        check(v1_.returncode == 0 and v1_.stdout == 'Привіт, Денис!\n' and v1_.stderr == 'Як вас звати? '
+              and len(vtool_) == 1 and vtool_[0].get('назва') == 'ввід' and vtool_[0].get('аргументи') == ['「Як вас звати? 」']
+              and vtool_[0].get('результат') == '「Денис」' and vtool_[0].get('впевненість') == 1.0 and vrecs_[0].get('версія') == '1.6'
+              and v2_.returncode == 0 and v2_.stdout == 'Привіт, Денис!\n' and '✓ повтор збігся' in v2_.stderr
+              and 'Як вас звати' not in v2_.stderr and v3_.returncode == 0,
+              '1.6, 🜔ввід: рядок з термінала без кінцевого переносу, підказка — у stderr; у сліді — подія «інструмент» з '
+              'підказкою й набраним повністю; --повторити відтворює сеанс без людини (stdin — не термінал), слід цілий',
+              f'{v1_.returncode} {v1_.stdout!r} {v1_.stderr!r} {vtool_} | {v2_.returncode} {v2_.stdout!r} {v2_.stderr[-300:]} | '
+              f'{v3_.stdout[-200:]}')
+        v4_ = tty_([str(vd_ / 'привіт.ngr')], [b'\x04'], venv_)
+        v5_ = tty_(['--сухо', str(vd_ / 'привіт.ngr')], [b'x\n'], venv_)
+        check(v4_.returncode == 0 and v4_.stdout == 'Добре, без імені.\n'
+              and v5_.returncode == 1 and 'ввід: у --сухо людини немає' in v5_.stderr,
+              '1.6, 🜔ввід: кінець вводу (Ctrl-D) — ∅; у --сухо — помилка, хоч stdin і термінал (відповіді там не буде)',
+              f'{v4_.returncode} {v4_.stdout!r} {v4_.stderr!r} | {v5_.returncode} {v5_.stderr[-300:]}')
+        # впевненість: набране не певніше за підказку, за показане людині (» і те, чи показано) і за змінене у світі; певне
+        # рішення, якого людина не бачила, її відповіді не знижує
+        vconf_ = [('» ≈ 「можливо 42」 0.5\n← в 🜔ввід 「Скільки бачите? 」\n» ± в', 'можливо 42\n0.5\n'),
+                  ('← т ≈ ● 0.6\n¿ т » 「так」 » 「ні」\n← в 🜔ввід 「? 」\n» ± в', 'так\n0.6\n'),
+                  ('← т ≈ ● 0.6\n» 「питаю」\n← в 🜔ввід 「? 」\n» ± в', 'питаю\n1\n'),
+                  ('← в 🜔ввід ≈ 「? 」 0.7\n» ± в', '0.7\n'),
+                  ('← н 🜔жереб ≈ 6 0.8\n← в 🜔ввід 「? 」\n» ± в', '0.8\n'),
+                  ('← т ≈ ● 0.4\n∀ 【1】 λi ¿ т » i ∅\n← в 🜔ввід 「? 」\n» ± в', '1\n0.4\n'),
+                  ('← т ≈ ● 0.3\n¿ т ∅ » 「ні」\n← в 🜔ввід 「? 」\n» ± в', '0.3\n')]
+        vbad_ = []
+        for i_, (body_, want_) in enumerate(vconf_):
+            f_ = vd_ / f'впевненість_{i_}.ngr'
+            f_.write_text('🜂 「впевненість набраного」 【「ввід」 「жереб」】\n' + body_ + '\n', encoding='utf-8')
+            tr_ = tmp / f'ввід_впевненість_{i_}.jsonl'
+            g_ = tty_(['--слід', str(tr_), str(f_)], [b'x\n'], venv_)
+            r_ = run(['--повторити', str(tr_), str(f_)], venv_)
+            if not (g_.returncode == 0 and g_.stdout == want_ and r_.returncode == 0 and r_.stdout == want_):
+                vbad_.append((body_, g_.returncode, g_.stdout, g_.stderr[-200:], r_.stdout, r_.stderr[-200:]))
+        check(not vbad_, '1.6, 🜔ввід: впевненість набраного — не вища за підказку, за показане людині (сумнівне значення, '
+              'сумнівний вибір того, що показати, і в циклі; і те, що показу не було, бо так вирішило сумнівне), за змінене у світі (жереб); певний вивід після сумнівного рішення — '
+              'набране певне; повтор — та сама впевненість', str(vbad_))
+        # --тести: кожен тест — окремим процесом зі stdin /dev/null, хоч ngr --тести й запущено з термінала: тест не читає
+        # термінала того, хто їх запускає (набране тут тест не побачить — 🜔ввід у ньому дає помилку, і ☂ її ловить)
+        vtd_ = tmp / 'ввід_тести'
+        vtd_.mkdir()
+        (vtd_ / 'людина.тест.ngr').write_text('🜂 「тест без людини」 【「ввід」】\n'
+                                              '🜍 ☂ 🜔ввід 「?」 λп 「помилка」 λx ＝ x 「помилка」\n', encoding='utf-8')
+        v6_ = tty_(['--тести', str(vtd_)], [b'x\n'], venv_)
+        check(v6_.returncode == 0 and 'тестів пройшли' in v6_.stdout,
+              '1.6, --тести: тест отримує stdin /dev/null, а не термінал того, хто запускає тести (🜔ввід у тесті — помилка, '
+              'а не чужий набраний рядок)', v6_.stdout[-400:] + v6_.stderr[-400:])
+    v7_ = subprocess.run([*NGR_CMD, str(vd_ / 'привіт.ngr')], input='Денис\n', capture_output=True, text=True, env=venv_)
+    v8_ = run([str(vd_ / 'привіт.ngr')], venv_)
+    v9_ = run([str(vd_ / 'обробник.ngr')], venv_)
+    v10_ = subprocess.run([*NGR_CMD, '--repl'], input='{"код": "🜂 【「ввід」】\\n» ☂ 🜔ввід 「?」 λп п"}\n{"кінець": true}\n',
+                          capture_output=True, text=True, env=venv_)
+    v11_ = run(['--печатка', str(vd_ / 'привіт.ngr')], venv_)
+    check(v7_.returncode == 1 and 'ввід: stdin — не термінал' in v7_.stderr and v7_.stdout == ''
+          and v8_.returncode == 1 and 'ввід: stdin — не термінал' in v8_.stderr
+          and v9_.returncode == 0 and v9_.stdout.startswith('без людини: ввід: stdin — не термінал')
+          and 'ввід: у --repl stdin — протокол сеансу' in v10_.stdout
+          and v11_.returncode == 0 and '⚠ ввід: програма питатиме людину в терміналі' in v11_.stdout,
+          '1.6, 🜔ввід: з труби чи /dev/null (MCP, тести) — помилка програми, а не чужі дані під виглядом людини; ☂ її ловить; '
+          'у --repl stdin — протокол, тож помилка; --печатка попереджає, що набране йде в слід',
+          f'{v7_.returncode} {v7_.stderr[-200:]} | {v8_.stderr[-200:]} | {v9_.stdout[-200:]} | {v10_.stdout[-300:]} | {v11_.stdout[-500:]}')
 
     sheet =(ROOT / 'ДЛЯ_АГЕНТІВ.md').read_text(encoding='utf-8')
     check(sheet.strip() == run(['--памʼятка'], env).stdout.strip(), 'ДЛЯ_АГЕНТІВ.md збігається з інтерпретатором',
