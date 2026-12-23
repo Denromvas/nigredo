@@ -1307,7 +1307,10 @@ def host_pattern(scope):
     None); для звичайного обмеження — None. Шаблон діє, лише коли власник увімкнув «шаблони_хостів» у своїх дозволах:
     без цього «*» — те саме, що в 1.0–1.4, назва хоста, якого не буває."""
     import re as _re
-    m = _re.fullmatch(r'\*((?:\.[^\s.:*/@\[\]]+)+)?(?::([0-9]{1,5}))?', scope) if isinstance(scope, str) else None
+    # суд 18: порт — 1…65535 без нулів попереду (*:99999 чи *:08080 — не шаблон, а назва хоста, якого не буває)
+    m = _re.fullmatch(r'\*((?:\.[^\s.:*/@%\[\]]+)+)?(?::([1-9][0-9]{0,4}))?', scope) if isinstance(scope, str) else None
+    if m and m.group(2) and int(m.group(2)) > 65535:
+        return None
     return ((m.group(1) or '').lower(), int(m.group(2)) if m.group(2) else None) if m else None
 
 
@@ -3966,9 +3969,21 @@ def t_input(it, pos, prompt):
     except (ValueError, OSError):
         tty = False
     if not tty:
-        raise NgrError('ввід: stdin — не термінал (труба, файл, MCP): 🜔ввід бере лише набране людиною; '
+        raise NgrError('ввід: stdin — не термінал (труба, файл, MCP): 🜔ввід бере лише набране з термінала; '
                        'сеанс без людини відтворює --повторити', pos)
-    print(visible(prompt.v), end='', file=sys.stderr, flush=True)
+    try:                                    # підказку людина мусить бачити: stderr у файл чи /dev/null — відповідь наосліп
+        seen = sys.stderr is not None and sys.stderr.isatty()
+    except (ValueError, OSError):
+        seen = False
+    if not seen:
+        raise NgrError('ввід: stderr — не термінал (підказки людина не побачить): запустіть без 2>…', pos)
+    if not it.input_warned:                 # суд 18: про слід — до першого набору, а не лише в --печатка
+        it.input_warned = True
+        print('ngr: програма питатиме вас; набране йде в слід повністю — паролів не набирайте', file=sys.stderr)
+    # суд 18: підказка — один рядок під незмінним початком «ввід › »: переносом чи \r програма не намалює чужий запит
+    # (наприклад, sudo) і не зітре попереднього рядка
+    shown = visible(prompt.v).replace('\n', '↵').replace('\r', '⟨U+000D⟩')
+    print(f'ввід › {shown}', end='', file=sys.stderr, flush=True)
     limit = it.max_size
     try:
         raw = sys.stdin.buffer.readline(4 * limit + 3)
@@ -3981,7 +3996,13 @@ def t_input(it, pos, prompt):
         raw = raw[:-1]
         if raw.endswith(b'\r'):
             raw = raw[:-1]
-    elif len(raw) > 4 * limit:
+    elif len(raw) > 4 * limit:              # суд 18: решту рядка — геть, інакше вона стала б відповіддю наступному вводу
+        rest = raw
+        while rest and not rest.endswith(b'\n'):
+            try:
+                rest = sys.stdin.buffer.readline(65536)
+            except OSError:
+                break
         raise NgrError(f'ввід: набрано понад {limit} символів (--розмір)', pos)
     try:
         text = raw.decode('utf-8')
@@ -4044,10 +4065,16 @@ def _url_ok(it, pos, tool, url):
     allowed = it.caps[tool]
     ok = parts and parts.scheme in ('http', 'https') and '@' not in parts.netloc and (   # і порожній логін «http://@…» (суд 8в)
         _host_allowed(it, tool, host, port) is not None)
+    # суд 18: коли діють шаблони, хост — лише як його й розвʼяже мережа. «%» у хості urllib розкодовує вже після перевірки
+    # (%31%32%37.0.0.1 → 127.0.0.1: повз шаблон і повз квоту названого хоста), крапка наприкінці — те саме імʼя, що й без
+    # неї, але квоту названого хоста оминула б; IPv6 із зоною («%25») — теж «%»
+    if ok and it.host_patterns and ('%' in host or host.endswith('.')):
+        ok = False
     if not ok:
         it.deny(агент=it.agent, назва=tool, адреса=safe(str(u)), причина='хост, порт чи адреса поза печаткою')
         raise NgrError(f'{tool}: «{u}» поза дозволеним ({", ".join(allowed)}; інший порт, ніж 80/443, '
-                       f'треба дозволити явно як хост:порт; без логіна в адресі)', pos)
+                       f'треба дозволити явно як хост:порт; без логіна в адресі'
+                       + ('; з шаблонами хостів — без «%» і крапки наприкінці в хості' if it.host_patterns else '') + ')', pos)
     return parts
 
 
@@ -4069,20 +4096,29 @@ def _owner_names(it, tool, host, port):
 
 
 class _Inner(Exception):
-    """Хост, дозволений лише шаблоном, веде на адресу цього компʼютера чи внутрішньої мережі."""
+    """Хост, дозволений лише шаблоном, веде на адресу цього компʼютера чи внутрішньої мережі (чи імені не розвʼязати:
+    args[0] — None)."""
+
+
+# суд 18: діапазони IPv6, яких is_global Python (і не в кожній версії) не відкидає, — заморожено тут і в §4: IPv4-сумісні
+# (::/96) і IPv4-перекладені (::ffff:0:0:0/96) несуть IPv4 у молодших 32 бітах, site-local (fec0::/10) — внутрішня мережа
+_V6_INNER_V4 = ('::/96', '::ffff:0:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48')
+_V6_NOT_PUBLIC = ('fec0::/10',)
 
 
 def _ip_public(text):
     """Чи IP-адреса загальнодоступна: не цей компʼютер, не приватна, локальна, службова чи групова мережа — і те саме
-    для IPv4, загорнутої в IPv6 (::ffff:…, 6to4, Teredo, NAT64)."""
+    для IPv4, загорнутої в IPv6 (::ffff:…, ::/96, ::ffff:0:…, 6to4, Teredo, NAT64)."""
     import ipaddress
     try:
         ip = ipaddress.ip_address(text.partition('%')[0])
     except ValueError:
         return False
     if ip.version == 6:
+        if any(ip in ipaddress.ip_network(n) for n in _V6_NOT_PUBLIC):
+            return False
         inner = [ip.ipv4_mapped, ip.sixtofour, *(ip.teredo or ())]
-        if ip in ipaddress.ip_network('64:ff9b::/96'):
+        if any(ip in ipaddress.ip_network(n) for n in _V6_INNER_V4):
             inner.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
         if any(x is not None and not _ip_public(str(x)) for x in inner):
             return False
@@ -4093,12 +4129,13 @@ def _ip_public(text):
 
 def _public_addrs(host, port):
     """IP-адреси хоста, дозволеного лише шаблоном: усі мають бути загальнодоступні, інакше _Inner — шаблон не відкриває ні
-    цього компʼютера, ні внутрішньої мережі, хоч би куди вказувало імʼя. Імені тут не розвʼязати — None."""
+    цього компʼютера, ні внутрішньої мережі, хоч би куди вказувало імʼя. Імені тут не розвʼязати — теж _Inner (None):
+    суд 18 — інакше зʼєднання розвʼязало б імʼя вдруге вже без перевірки, і ворожий DNS привів би на цей компʼютер."""
     import socket
     try:
         infos = socket.getaddrinfo(host, port or 0, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
-        return None
+        raise _Inner(None)
     ips = list(dict.fromkeys(i[4][0] for i in infos))
     bad = [ip for ip in ips if not _ip_public(ip)]
     if bad:
@@ -4142,9 +4179,13 @@ def _http(it, pos, tool, url, body=None):
             raise NgrError(f'{tool}: тіло — рядок, список чи словник, а не {kind(body)}', pos)
     lock, live, stop, got, done = threading.Lock(), [], [], {}, threading.Event()
 
+    # через проксі власника зʼєднання — з проксі (його адресу не перевіряють: він може бути й на цьому компʼютері), а імʼя
+    # розвʼязує він; тоді перевірка — у work() до запиту. Без проксі — кожне зʼєднання (суд 18: не за збігом імені)
+    via_proxy = bool(urllib.request.getproxies().get(parts.scheme)) and not urllib.request.proxy_bypass(parts.hostname)
+
     def connect(addr, *a, **k):           # копія дескриптора: shutdown нею рве зʼєднання й під TLS (SSLSocket забирає
         # сам сокет), а номер дескриптора чужому зʼєднанню не дістанеться
-        ips = _public_addrs(*addr[:2]) if guard and str(addr[0]).lower() == parts.hostname else None
+        ips = _public_addrs(*addr[:2]) if guard and not via_proxy else None
         if ips:                           # зʼєднання — саме з перевіреною адресою: друга відповідь DNS її не підмінить
             err = None
             for ip in ips:
@@ -4214,6 +4255,12 @@ def _http(it, pos, tool, url, body=None):
     e = got.get('помилка')
     if isinstance(e, NgrError):
         raise e
+    if isinstance(e, _Inner) and e.args[0] is None:   # суд 18: імені не розвʼязати — перевірити нічим, тож відмова
+        it.deny(агент=it.agent, назва=tool, адреса=safe(str(url.v)),
+                причина='хост дозволено лише шаблоном, а його імені тут не розвʼязати — адреси не перевірити')
+        raise NgrError(f'{tool}: «{url.v}» — хост дозволено лише шаблоном (у печатці чи в дозволах власника), а його імені '
+                       f'тут не розвʼязати: шаблон відкриває лише перевірені загальнодоступні адреси — такий хост мають '
+                       f'назвати і печатка, і власник', pos)
     if isinstance(e, _Inner):             # відмова за правами, а не збій мережі: «заборонено» у слід, квота не списана
         it.deny(агент=it.agent, назва=tool, адреса=safe(str(url.v)),
                 причина=f'хост дозволено лише шаблоном, а він веде на адресу {e} — цього компʼютера чи внутрішньої мережі')
@@ -6543,13 +6590,21 @@ class Allowed(list):
 def owner_host_names(allowed):
     """Хости, які власник дозволив за іменем, а не шаблоном (1.5), — {інструмент: {обмеження}}; з його власних дозволів
     до звуження: --дозволи лише звужує, тож назвати хост замість власника не може."""
-    out = {}
-    for a in getattr(allowed, 'full', allowed):
-        name, _, scope = split_quota(canon_perm(a))[0].partition(':')
-        name, scope = name.strip(), scope.strip()
-        if TOOLS.get(name, (0, '', '', False, ''))[4] == 'хост' and scope and host_pattern(scope) is None:
-            out.setdefault(name, set()).add(scope)
-    return out
+    def names(entries):
+        out = {}
+        for a in entries:
+            name, _, scope = split_quota(canon_perm(a))[0].partition(':')
+            name, scope = name.strip(), scope.strip()
+            if TOOLS.get(name, (0, '', '', False, ''))[4] == 'хост' and scope and host_pattern(scope) is None:
+                out.setdefault(name, set()).add(scope)
+        return out
+    full = names(getattr(allowed, 'full', allowed))
+    if getattr(allowed, 'full', None) is None:
+        return full
+    # суд 18: --дозволи звужує й це: хост «названий власником», лише коли його назвали і власник, і звуження (звуження до
+    # одного шаблону лишало б виняток для названого власником 127.0.0.1)
+    narrow = names(allowed)
+    return {t: full[t] & narrow[t] for t in full if t in narrow and full[t] & narrow[t]}
 
 
 def owner_quotas(allowed):
@@ -6814,6 +6869,7 @@ class Interp:
         self.shown_c = 1.0     # 1.6: найсумнівніше з показаного людині (»): з цього вона й відповідає на 🜔ввід; чи показ
         #                        був узагалі, вирішене сумнівним, — уже в каналі завершення (» може зупинити програму)
         self.repl = False      # 1.6: --repl — stdin зайнято протоколом сеансу, людини для 🜔ввід немає
+        self.input_warned = False  # суд 18: попередження про слід перед першим 🜔ввід — один раз за запуск
 
         self.depth = self.wdepth = 0       # викликів і їхньої сумарної висоти (MAX_DEPTH, MAX_WORK)
         self.max_calls = calls             # межа викликів: 20 000 (1.3) або та, що в сліді, який повторюється (2000 у 1.0–1.2)
@@ -8762,6 +8818,11 @@ def approval_report(prog, approval, allowed, source, cwd, dir_extra, prog_extra,
     if risky:
         out.append(f'⚠ широкі права: {", ".join(safe(p) for p in risky)} — схвалюйте, лише якщо справді треба'
                    + (' (теку власника й так не відкриє жоден дозвіл, навіть «/»)' if any(p.endswith(':/') for p in risky) else ''))
+    if any(TOOLS.get(p.partition(':')[0], (0, '', '', False, ''))[4] == 'хост' and host_pattern(p.partition(':')[2]) is not None
+           for p in perms) and not getattr(allowed, 'patterns', False):
+        # суд 18: схвалений шаблон діє лише з вимикачем — а вимикач на весь файл, не на одну програму
+        out.append('⚠ шаблон хостів діє лише з «шаблони_хостів»: true у дозволах власника; вимикач — на весь файл (для всіх '
+                   'програм, яким дозволено шаблон), а не лише для цієї')
     if owner_dir:
         out.append(f'✗ права на теку власника не схвалюються (такий запис не подіє): {", ".join(safe(p) for p in owner_dir)}')
     if have:
@@ -10466,7 +10527,8 @@ def _main(argv, opts, it, value):
         return 3
     if opts['mode'] == 'перевірити':
         missing = [safe(m) for m in check_program(prog, allowed, cwd)] if prog else []
-        warnings = seal_warnings(prog, cwd) if prog else []
+        # суд 18: і шаблон хостів (що відкриває, чи ввімкнув власник) — не лише в --печатка
+        warnings = seal_warnings(prog, cwd) + host_pattern_warnings(prog, allowed) if prog else []
         if opts['json']:
             print(json.dumps({'гаразд': not errors and not missing,
                               'помилки': [{'рядок': e.pos[0] if e.pos else None, 'стовпець': e.pos[1] if e.pos else None,
@@ -10954,7 +11016,14 @@ def entry():
             result[0] = e.code if isinstance(e.code, int) else 1
     t = threading.Thread(target=target)
     t.start()
-    t.join()
+    try:
+        t.join()
+    except KeyboardInterrupt:               # суд 18: Ctrl-C зупиняє програму (досі потік ішов далі, і наступний набраний
+        try:                                # рядок ставав відповіддю); дії після Ctrl-C не буде, слід — не завершений
+            sys.stderr.write('\n✗ перервано (Ctrl-C): програму зупинено\n')
+            sys.stderr.flush()
+        finally:
+            os._exit(130)
     return result[0]
 
 

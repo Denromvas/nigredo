@@ -15,6 +15,7 @@ import re
 import shlex
 import shutil
 import sqlite3
+import signal
 import subprocess
 import sys
 import tempfile
@@ -4801,9 +4802,12 @@ def main():
     # що працювало в 1.0–1.4, працює так само. Хост, дозволений лише шаблоном (печаткою чи власником), — тільки
     # загальнодоступні адреси: шаблон не відкриває ні цього компʼютера, ні внутрішньої мережі.
     hpt_ = {x: M.host_pattern(x) for x in ('*', '*.example.com', '*:8080', '*.A.b:1', 'a*.com', '*.', '**', '*.a..b', 'x.com',
-                                           '*.*.com', '*/x', '* ', '*:', '*.x:y', '*@x', '')}
+                                           '*.*.com', '*/x', '* ', '*:', '*.x:y', '*@x', '', '*:65535', '*:65536', '*:08080', '*:0',
+                                           '*.a%2eb')}
     check(hpt_ == {'*': ('', None), '*.example.com': ('.example.com', None), '*:8080': ('', 8080), '*.A.b:1': ('.a.b', 1),
-                   **{x: None for x in ('a*.com', '*.', '**', '*.a..b', 'x.com', '*.*.com', '*/x', '* ', '*:', '*.x:y', '*@x', '')}},
+                   '*:65535': ('', 65535),   # суд 18: порт 1…65535 без нулів попереду, «%» — не шаблон
+                   **{x: None for x in ('a*.com', '*.', '**', '*.a..b', 'x.com', '*.*.com', '*/x', '* ', '*:', '*.x:y', '*@x', '',
+                                        '*:65536', '*:08080', '*:0', '*.a%2eb')}},
           '1.5, шаблон хостів: «*», «*.суфікс» і за бажанням «:порт» — більше нічого (зірка всередині, дві зірки, порожня '
           'мітка, шлях, логін — не шаблон, а звичайна назва)', str(hpt_))
     hin_ = [c for c in (
@@ -4829,7 +4833,9 @@ def main():
         ('127.0.0.1', False), ('10.1.2.3', False), ('192.168.1.1', False), ('172.16.0.1', False), ('169.254.169.254', False),
         ('100.64.0.1', False), ('0.0.0.0', False), ('224.0.0.1', False), ('255.255.255.255', False), ('::1', False), ('::', False),
         ('fe80::1%eth0', False), ('::ffff:127.0.0.1', False), ('::ffff:10.0.0.1', False), ('64:ff9b::7f00:1', False),
-        ('2002:7f00:1::', False), ('fc00::1', False), ('ff02::1', False), ('не адреса', False))
+        ('2002:7f00:1::', False), ('fc00::1', False), ('ff02::1', False), ('не адреса', False),
+        # суд 18: IPv4-сумісні (::/96), IPv4-перекладені (::ffff:0:0:0/96) і site-local (fec0::/10) — не загальнодоступні
+        ('::7f00:1', False), ('::ffff:0:7f00:1', False), ('::ffff:0:a00:1', False), ('fec0::1', False))
         if M._ip_public(x) is not w]
     check(not hip_, '1.5, шаблон хостів: «загальнодоступна адреса» — не цей компʼютер, не приватна, локальна, службова чи '
           'групова мережа; так само IPv4, загорнута в IPv6 (::ffff:…, 6to4, NAT64)', str(hip_))
@@ -4948,6 +4954,29 @@ def main():
           '1.5, шаблон хостів, дозволений шлях (адресу тимчасово вважаємо загальнодоступною): хост під шаблоном проходить; '
           'квота шаблону — печатки й власника — рахує всі хости разом; переадресації заборонено й під шаблоном',
           hp1_.stdout + hp1_.stderr + hp2_.stdout + hp2_.stderr + str(Hits.seen))
+    # суд 18 (Аудитор, Скептик, Новачок, Оркестратор, Практик, Мовознавець): хост у відсотках (urllib розкодовує його вже
+    # після перевірки), крапка наприкінці (квоту названого хоста оминала), імʼя, якого не розвʼязати (зʼєднання
+    # розвʼязувало б його вдруге без перевірки: ворожий DNS), і звуження --дозволи до одного шаблону (виняток «хост назвав
+    # власник» лишався) — до сервера-лічильника не доходить жоден запит
+    del Hits.seen[:]
+    (hd_ / 'суд18.ngr').write_text(f'🜂 「обходи шаблону (суд 18)」 【「взяти:*:{hport_}」】\n'
+                                  f'∀ 【「%31%32%37.0.0.1」 「localhos%74」 「127%2e0%2e0%2e1」 「localhost.」 「[fe80::1%25lo]」 '
+                                  f'「ніде.invalid」】 λхост » ☂ ρ 🜔взяти 〔http://{{хост}}:{hport_}/обхід〕 λe e\n', encoding='utf-8')
+    h18_ = run([str(hd_ / 'суд18.ngr')], hon_)
+    (hd_ / 'вужче18.json').write_text(json.dumps({'дозволено': [f'мережа.взяти:*:{hport_}']}), encoding='utf-8')
+    h19_ = run(['--дозволи', str(hd_ / 'вужче18.json'), str(hd_ / 'названий.ngr')], hboth_)
+    h20_ = run(['--перевірити', str(hd_ / 'шаблон.ngr')], hoff_)
+    h21_ = run(['--перевірити', '--json', str(hd_ / 'шаблон.ngr')], hon_)
+    h21j_ = json.loads(h21_.stdout) if h21_.stdout.startswith('{') else {}
+    check(h18_.returncode == 0 and h18_.stdout.count('з шаблонами хостів — без «%» і крапки наприкінці в хості') == 5
+          and h18_.stdout.count('а його імені тут не розвʼязати') == 1 and not Hits.seen
+          and h19_.returncode == 0 and 'хост дозволено лише шаблоном' in h19_.stdout and not Hits.seen
+          and 'ШАБЛОН ХОСТІВ' in h20_.stdout and 'НЕ вмикав' in h20_.stdout
+          and any('ШАБЛОН ХОСТІВ' in w for w in (h21j_.get('печатка') or {}).get('попередження', [])),
+          '1.5, суд 18: хост у відсотках, з крапкою наприкінці чи з зоною IPv6 — відмова під шаблоном; імʼя, якого не '
+          'розвʼязати, — відмова (не друге розвʼязування без перевірки); звуження --дозволи до шаблону знімає й виняток '
+          'названого власником хоста; --перевірити (і --json) попереджає про шаблон',
+          h18_.stdout + h18_.stderr + h19_.stdout + h19_.stderr + h20_.stdout + h21_.stdout[:800] + str(Hits.seen))
     hsrv_.shutdown()
 
     # 1.6, 🜔ввід (spec/пропозиції/потреби_оглядача.md): рядок, який людина набрала в терміналі. Термінал тут — псевдотермінал
@@ -4957,21 +4986,53 @@ def main():
     except ImportError:
         pty_ = None
 
-    def tty_(args, typed, env_, timeout_=60):
+    def tty_(args, typed, env_, timeout_=60, err_tty=True, sigint=False):
+        # суд 18: stderr теж термінал (другий pty без перетворення переносів) — підказку людина мусить бачити; err_tty=False —
+        # stderr у трубу (відмова); sigint — Ctrl-C (SIGINT) замість останнього набору
+        import termios as termios_
         m_, s_ = pty_.openpty()
-        p_ = subprocess.Popen([*NGR_CMD, *args], stdin=s_, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env_)
+        if err_tty:
+            em_, es_ = pty_.openpty()
+            at_ = termios_.tcgetattr(es_)
+            at_[1] &= ~termios_.OPOST
+            termios_.tcsetattr(es_, termios_.TCSANOW, at_)
+        p_ = subprocess.Popen([*NGR_CMD, *args], stdin=s_, stdout=subprocess.PIPE,
+                              stderr=es_ if err_tty else subprocess.PIPE, env=env_)
         os.close(s_)
+        errb_ = []
+        if err_tty:
+            os.close(es_)
+
+            def drain_():
+                while True:
+                    try:
+                        d_ = os.read(em_, 65536)
+                    except OSError:
+                        break
+                    if not d_:
+                        break
+                    errb_.append(d_)
+            dt_ = threading.Thread(target=drain_, daemon=True)
+            dt_.start()
         try:
-            for chunk in typed:
+            for i_, chunk in enumerate(typed):
                 time.sleep(0.5)
-                os.write(m_, chunk)
+                if sigint and i_ == len(typed) - 1:
+                    p_.send_signal(signal.SIGINT)
+                else:
+                    os.write(m_, chunk)
             out_, err_ = p_.communicate(timeout=timeout_)
         except subprocess.TimeoutExpired:
             p_.kill()
             out_, err_ = p_.communicate()
         finally:
             os.close(m_)
+        if err_tty:
+            dt_.join(5)
+            os.close(em_)
+            err_ = b''.join(errb_)
         return subprocess.CompletedProcess(args, p_.returncode, out_.decode('utf-8', 'replace'), err_.decode('utf-8', 'replace'))
+    VPRE_ = 'ngr: програма питатиме вас; набране йде в слід повністю — паролів не набирайте\nввід › '
     vd_ = tmp / 'ввід'
     vd_.mkdir()
     vh_ = tmp / 'власник_ввід'
@@ -4991,7 +5052,7 @@ def main():
         vtool_ = [r for r in vrecs_ if r.get('подія') == 'інструмент']
         v2_ = run(['--повторити', str(vt_), str(vd_ / 'привіт.ngr')], venv_)
         v3_ = run(['--перевірити-слід', str(vt_), str(vd_ / 'привіт.ngr')], venv_)
-        check(v1_.returncode == 0 and v1_.stdout == 'Привіт, Денис!\n' and v1_.stderr == 'Як вас звати? '
+        check(v1_.returncode == 0 and v1_.stdout == 'Привіт, Денис!\n' and v1_.stderr == VPRE_ + 'Як вас звати? '
               and len(vtool_) == 1 and vtool_[0].get('назва') == 'ввід' and vtool_[0].get('аргументи') == ['「Як вас звати? 」']
               and vtool_[0].get('результат') == '「Денис」' and vtool_[0].get('впевненість') == 1.0 and vrecs_[0].get('версія') == '1.6'
               and v2_.returncode == 0 and v2_.stdout == 'Привіт, Денис!\n' and '✓ повтор збігся' in v2_.stderr
@@ -5027,6 +5088,23 @@ def main():
         check(not vbad_, '1.6, 🜔ввід: впевненість набраного — не вища за підказку, за показане людині (сумнівне значення, '
               'сумнівний вибір того, що показати, і в циклі; і те, що показу не було, бо так вирішило сумнівне), за змінене у світі (жереб); певний вивід після сумнівного рішення — '
               'набране певне; повтор — та сама впевненість', str(vbad_))
+        # суд 18: stderr не термінал — відмова (підказки не видно); підказка — один рядок під «ввід › » (\n видимим);
+        # задовгий рядок — помилка, а решту його відкинуто (не відповідь наступному вводу); Ctrl-C — програму зупинено (130),
+        # дії після нього немає
+        (vd_ / 'два.ngr').write_text('🜂 「два питання」 【「ввід」】\n» ☂ 🜔ввід 「Імʼя?\\nпароль: 」 λe e\n'
+                                     '» 〔друге: {🜔ввід 「Підтвердити? 」}〕\n', encoding='utf-8')
+        v12_ = tty_([str(vd_ / 'привіт.ngr')], [b'x\n'], venv_, err_tty=False)
+        v13_ = tty_(['--розмір', '50', str(vd_ / 'два.ngr')], [b'a' * 400 + b'tail\n', b'ok\n'], venv_)
+        (vd_ / 'ctrlc.ngr').write_text('🜂 「Ctrl-C на підказці」 【「ввід」】\n← в 🜔ввід 「? 」\n» 「після вводу」\n', encoding='utf-8')
+        v14_ = tty_([str(vd_ / 'ctrlc.ngr')], [b''], venv_, sigint=True)
+        check(v12_.returncode == 1 and 'ввід: stderr — не термінал' in v12_.stderr
+              and v13_.returncode == 0 and v13_.stdout == 'ввід: набрано понад 50 символів (--розмір)\nдруге: ok\n'
+              and v13_.stderr.count('ввід › ') == 2 and 'ввід › Імʼя?↵пароль: ' in v13_.stderr and v13_.stderr.count('ngr: програма питатиме') == 1
+              and v14_.returncode == 130 and v14_.stdout == '' and 'перервано (Ctrl-C)' in v14_.stderr,
+              '1.6, суд 18: stderr не термінал — відмова; підказка під незмінним «ввід › », перенос у ній видимий, попередження '
+              'про слід — раз; задовгий рядок відкинуто цілим (наступний ввід бере новий набір); Ctrl-C зупиняє програму (код 130)',
+              f'{v12_.returncode} {v12_.stderr[-200:]} | {v13_.returncode} {v13_.stdout!r} {v13_.stderr[-300:]!r} | '
+              f'{v14_.returncode} {v14_.stdout!r} {v14_.stderr[-200:]!r}')
         # --тести: кожен тест — окремим процесом зі stdin /dev/null, хоч ngr --тести й запущено з термінала: тест не читає
         # термінала того, хто їх запускає (набране тут тест не побачить — 🜔ввід у ньому дає помилку, і ☂ її ловить)
         vtd_ = tmp / 'ввід_тести'
