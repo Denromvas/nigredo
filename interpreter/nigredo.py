@@ -21,7 +21,7 @@ import decimal
 import math
 from decimal import ROUND_HALF_UP, Decimal
 
-VERSION = '1.5'
+VERSION = '1.6'
 MAX_DEPTH = 20_000        # найбільше вкладених викликів (1.3; пропозиція «глибина»): стек виконавців розрахований на MAX_WORK, а
 MAX_DEPTH_OLD = 2000      # 2000 викликів 1.0–1.2 зупиняли рекурсивний розбір програми з вкладеністю MAX_NEST; повтор сліду
 #                           без «ліміти.виклики» рахує межею 2000, як тоді
@@ -2244,7 +2244,7 @@ TYPE_RES = {'∫': _N, '－': _N, '×': _N, '÷': _N, '‰': _N, '⌊': _N, '≅
 TOOL_TYPES = {'оракул': ((_A,), _B), 'жереб': ((_N,), _N), 'час': ((), _S), 'файл.читати': ((_S,), _S),
               'файл.писати': ((_S, _S), 'none'), 'файл.список': ((_S,), _L), 'мережа.взяти': ((_S,), _S),
               'мережа.послати': ((_S, _A), _S), 'бд.читати': ((_S, _S, _L), _L), 'бд.писати': ((_S, _S, _L), _N), 'процес': ((_L,), _S),
-              'агент': ((_S, _S), _S), 'python': ((_S, _L), _A)}
+              'агент': ((_S, _S), _S), 'python': ((_S, _L), _A), 'ввід': ((_S,), _A)}
 
 
 def lit_type(v):
@@ -3950,6 +3950,46 @@ def t_dice(it, pos, n):
 
 def t_time(it, pos):
     return V(datetime.now(timezone.utc).isoformat(timespec='seconds'))
+
+
+def t_input(it, pos, prompt):
+    """1.6: рядок, який людина набрала в терміналі. Лише справжній термінал: з труби чи файлу програма читала б чужі
+    дані під виглядом людини. Підказка — у stderr (stdout — вивід програми, він може йти в трубу)."""
+    if not isinstance(prompt.v, str):
+        raise NgrError('ввід: підказка — рядок', pos)
+    if it.dry is not None:
+        raise NgrError('ввід: у --сухо людини немає — відповіді не буде; перевірте звичайним запуском чи --повторити', pos)
+    if it.repl:
+        raise NgrError('ввід: у --repl stdin — протокол сеансу, людини для 🜔ввід немає', pos)
+    try:
+        tty = sys.stdin is not None and sys.stdin.isatty()
+    except (ValueError, OSError):
+        tty = False
+    if not tty:
+        raise NgrError('ввід: stdin — не термінал (труба, файл, MCP): 🜔ввід бере лише набране людиною; '
+                       'сеанс без людини відтворює --повторити', pos)
+    print(visible(prompt.v), end='', file=sys.stderr, flush=True)
+    limit = it.max_size
+    try:
+        raw = sys.stdin.buffer.readline(4 * limit + 3)
+    except OSError as e:
+        raise NgrError(f'ввід: не вдалося прочитати термінал: {safe(str(e))}', pos)
+    if raw == b'':                          # кінець вводу (Ctrl-D на порожньому рядку): термінал переносу не показав
+        print(file=sys.stderr, flush=True)
+        return V(None)
+    if raw.endswith(b'\n'):
+        raw = raw[:-1]
+        if raw.endswith(b'\r'):
+            raw = raw[:-1]
+    elif len(raw) > 4 * limit:
+        raise NgrError(f'ввід: набрано понад {limit} символів (--розмір)', pos)
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError:
+        raise NgrError('ввід: набране — не UTF-8', pos)
+    if len(text) > limit:
+        raise NgrError(f'ввід: набрано понад {limit} символів (--розмір)', pos)
+    return V(text)
 
 
 def t_read(it, pos, p):
@@ -5735,6 +5775,11 @@ TOOLS = {
                'стеження не стримає — вона прочитає й ключ власника (тоді слід можна підробити), і ключі авторів',
                True, 'функція',
                t_python),
+    'ввід': (1, '🜔ввід 「підказка」 → рядок або ∅', 'рядок, який людина набрала в терміналі (1.6): без кінцевого '
+             'переносу, кінець вводу (Ctrl-D) — ∅; підказка — у stderr. Лише коли stdin — термінал: з труби, файлу, у MCP, '
+             '--repl і --сухо — помилка (людини там немає). Набране — у сліді повністю (не набирайте паролів); --повторити '
+             'відтворює сеанс без людини. Впевненість набраного — не вища за підказку й за все, що програма показала '
+             'людині (») і змінила у світі', False, '', t_input),
 }
 
 
@@ -6766,6 +6811,9 @@ class Interp:
         self.try_stack = []    # для кожного ☂: [впевненість на вході, найменша з позначених у його тілі] (try_pop)
         self.world_c = 1.0     # наскільки сумнівно могли змінити зовнішній стан (жереб, файли, агенти, мережа)
         self.decided_c = 1.0   # найсумнівніше рішення в запуску: від нього залежить і тривалість (годинник)
+        self.shown_c = 1.0     # 1.6: найсумнівніше з показаного людині (»): з цього вона й відповідає на 🜔ввід; чи показ
+        #                        був узагалі, вирішене сумнівним, — уже в каналі завершення (» може зупинити програму)
+        self.repl = False      # 1.6: --repl — stdin зайнято протоколом сеансу, людини для 🜔ввід немає
 
         self.depth = self.wdepth = 0       # викликів і їхньої сумарної висоти (MAX_DEPTH, MAX_WORK)
         self.max_calls = calls             # межа викликів: 20 000 (1.3) або та, що в сліді, який повторюється (2000 у 1.0–1.2)
@@ -6790,7 +6838,7 @@ class Interp:
 
     def tool_begin(self, name, args, pos):
         """Перевірка прав, впевненість аргументів і запис «виклик» — до дії (для ‖ — по черзі, до паралельних дій)."""
-        full = name in ('агент', 'мережа.взяти', 'мережа.послати', 'файл.писати', 'бд.писати', 'процес')  # те, що йде назовні, — у слід повністю
+        full = name in ('агент', 'мережа.взяти', 'мережа.послати', 'файл.писати', 'бд.писати', 'процес', 'ввід')  # те, що йде назовні, — у слід повністю
         if self.labor:                     # показ аргументів у сліді обходить їх — кроки (1.2)
             self.work(sum(a.n for a in args), pos)
         try:
@@ -6950,7 +6998,7 @@ class Interp:
         name, targs, ac = job['назва'], job['слід'], job['ac']
         # у сухому прогоні придушені дії не забирали часу й не змінювали світу: час і оракул після них — теж
         # невідомі (суд 8: рішення «за годинником» інакше виглядало б певним)
-        reads = name in WORLD_READERS or (self.dry is not None and name in ('час', 'оракул'))
+        reads = name in WORLD_READERS or name == 'ввід' or (self.dry is not None and name in ('час', 'оракул'))
         if err is not None:
             if isinstance(err, Fatal):
                 raise err
@@ -6961,6 +7009,9 @@ class Interp:
             self.halt_risk(ac, ('op', job['pos'], '☠', []))
         c = min([res.c, ac] + ([self.world_c] if reads else [])
                 + ([self.decided_c] if name == 'час' else [])
+                # 1.6: людина відповідає на те, що програма їй показала, — набране не певніше за показане (інакше
+                # сумнівне значення ставало б певним, пройшовши крізь людину: це підняття без ≈)
+                + ([self.shown_c] if name == 'ввід' else [])
                 # сухий прогін не знає, котра година буде в справжньому запуску (і що скаже оракул) — і до першої
                 # придушеної дії: рішення за ними інакше виглядало б певним (суд 8б)
                 + ([0.0] if self.dry is not None and name in ('час', 'оракул') else [])
@@ -8004,6 +8055,7 @@ class Interp:
             if a[0].n > self.max_size:
                 raise Fatal(f'»: значення завелике для друку (> --розмір {self.max_size})', pos)
             self.shown(a[0], pos)                   # показ — обхід усього значення, і до того, як він упаде (облік 1.2, суд 15)
+            self.shown_c = min(self.shown_c, a[0].c, a[0].s, self.cpc)      # що бачила людина (для 🜔ввід, 1.6)
             text = visible(show(a[0]))          # невидиме — як ⟨U+…⟩: прихованого тексту для отримувача немає
             self.trace('вивід', агент=self.agent, текст=trace_val(V(text), True))   # спершу слід, повністю — тоді вивід
             if self.pipe_at:                    # повтор: читач закрив трубу на тому самому рядку, що й у запуску
@@ -8373,6 +8425,9 @@ def seal_warnings(prog, cwd):
                        f'довільний код чи працюють з файлами й процесом; така функція може прочитати будь-який файл '
                        f'користувача — і ключ власника (тоді слід можна підробити), і ключі авторів (права з «для_авторів»); '
                        f'мережу, процеси й запис і їй закриває ядро')
+    if 'ввід' in seal:             # 1.6: людина в терміналі — і все, що вона набере, лишається в сліді
+        out.append('ввід: програма питатиме людину в терміналі; кожен набраний рядок іде в слід повністю (паролів і '
+                   'секретів не набирайте), а --повторити відтворює сеанс без людини')
     for t, scopes in seal.items():
         for sc in scopes if t in WRITE_TOOLS else ():
             if os.path.isfile(os.path.realpath(os.path.join(cwd, sc))):
@@ -9203,7 +9258,7 @@ def cheatsheet():
             '- `оракул` — імітація; `агент` — справжній виклик Claude (коштує грошей і часу).',
             '- Порівняно з Python: без печатки — приблизно стільки ж токенів; печатка додає фіксовану ціну.',
             '- `ngr` — нативний Атанор: той самий вивід і слід, що в еталона (`interpreter/ngr.py`); чого не вміє (мережа,',
-            '  процес, агент, `🜔python`, `‖`, модулі з мережі, програми з підписом автора, печатку поза дозволами власника,',
+            '  процес, агент, `🜔python`, `🜔ввід`, `‖`, модулі з мережі, програми з підписом автора, печатку поза дозволами власника,',
             '  помилки до запуску — їхній текст пише еталон, режими, крім `--сухо`), віддає еталону ще до будь-якої дії',
             '  (`ATHANOR_WHY=1` — чому). `--сухо` і `--тести`',
             '  виконує той самий виконавець, що й справжній запуск; розбіжність виконавців — вада мови.',
@@ -9457,7 +9512,8 @@ def run_tests(targets, as_json=False):
         try:
             try:
                 p = subprocess.run([*run_cmd, '--слід', tr, f], capture_output=True, text=True,
-                                   timeout=TEST_TIMEOUT, errors='replace')
+                                   timeout=TEST_TIMEOUT, errors='replace',
+                                   stdin=subprocess.DEVNULL)
                 code, err = p.returncode, p.stderr
             except subprocess.TimeoutExpired:
                 code, err = 'час', f'тест не завершився за {TEST_TIMEOUT} с'
@@ -10771,6 +10827,7 @@ def repl_main(opts):
                 interp = Interp(trace, seed=opts['seed'], steps=opts['steps'], cwd=cwd, argv=[],
                                 protected=paths + [tp + '.дані' for tp in paths], max_size=opts['size'])
                 interp.os_mode = 'repl'         # замка ОС у сеансі немає (v1) — і слід це каже (суд 11)
+                interp.repl = True
                 interp.host_patterns, interp.owner_hosts = getattr(allowed, 'patterns', False), owner_host_names(allowed)
                 owner_q = Caps()
                 for t, sc, q in owner_quotas(allowed):
