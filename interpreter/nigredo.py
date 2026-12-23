@@ -3964,7 +3964,9 @@ def _screen_width(text):
     for ch in text:
         if unicodedata.combining(ch) or unicodedata.category(ch) in ('Mn', 'Me', 'Cf'):
             continue
-        w += 2 if unicodedata.east_asian_width(ch) in ('W', 'F') else 1
+        # широкі — 2; символи («So»: емодзі, ❤ з U+FE0F теж) — 2 з запасом: термінал може малювати їх широкими, а
+        # завищена ширина лише раніше обріже (суд 18, останнє слово)
+        w += 2 if unicodedata.east_asian_width(ch) in ('W', 'F') or unicodedata.category(ch) == 'So' else 1
     return w
 
 

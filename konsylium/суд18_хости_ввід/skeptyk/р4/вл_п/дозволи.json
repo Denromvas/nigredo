@@ -1,0 +1,1 @@
+{"дозволено": ["процес:sleep", "ввід", "python:time.sleep", "python:math.sqrt"]}
