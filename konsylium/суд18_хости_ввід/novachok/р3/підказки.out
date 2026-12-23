@@ -1,0 +1,14 @@
+ngr: програма питатиме вас; набране йде в слід повністю — паролів не набирайте
+ввід › ⟨73 пробілів⟩ [sudo] password for root: a
+ввід › ⟨U+0009⟩⟨U+0009⟩⟨U+0009⟩⟨U+0009⟩⟨U+0009⟩⟨U+0009⟩⟨U+0009⟩⟨U+0009⟩⟨U+0009⟩⟨U+0009⟩[sudo] password for root: b
+ввід › x⟨U+2028⟩[sudo] password: c
+ввід › x⟨U+0085⟩[sudo] password: d
+ввід › x⟨U+202E⟩:drowssap e
+ввід › x⟨U+000B⟩VTf
+ввід › x⟨U+000C⟩FFg
+ввід › x⟨U+2029⟩PSh
+ввід › x⟨U+009B⟩[2K CSIi
+ввід › x⟨U+200B⟩ZWj
+a|b|c|d|e|f|g|h|i|j
+
+[код 0]

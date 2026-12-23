@@ -5158,8 +5158,8 @@ def main():
         v16_ = tty_([str(vd_ / 'довга.ngr')], [b'x\n'], venv_)
         v17_ = tty_(['--розмір', '50', str(vd_ / 'два.ngr')], [b'a' * 400, b'\x04', b'ok\n'], venv_)
         check(v15_.returncode == 130 and not vmark_.exists()
-              and v16_.returncode == 0 and 'ввід › ⟨3000 пробілів⟩ ' in v16_.stderr and len(v16_.stderr) < 600
-              and v16b_.returncode == 0 and '… (ще 400 символів)' in v16b_.stderr
+              and v16_.returncode == 0 and 'ввід › ⟨пробіл × 3000⟩' in v16_.stderr and len(v16_.stderr) < 600
+              and v16b_.returncode == 0 and '…' in v16b_.stderr and len(v16b_.stderr.splitlines()[-1]) <= 80
               and v17_.returncode == 0 and v17_.stdout.endswith('друге: ok\n'),
               '1.6, суд 18, раунд 2: Ctrl-C зупиняє й процес, запущений програмою (дії після нього немає); підказка — до 200 '
               'символів («ввід › » лишається на екрані); задовгий рядок із Ctrl-D — наступний ввід бере новий набір',
@@ -5190,8 +5190,8 @@ def main():
         os.close(m3_)
         os.close(em3_)
         o3_ = o3_.decode('utf-8', 'replace')
-        check(v18_.returncode == 0 and 'ввід › ⟨150 пробілів⟩ [sudo] пароль: ' in v18_.stderr
-              and p3_.returncode == 0 and o3_.startswith('ввід: набрано кілька рядків за раз'),
+        check(v18_.returncode == 0 and 'ввід › ⟨пробіл × 150⟩ [sudo] пароль: ' in v18_.stderr
+              and p3_.returncode == 0 and o3_.startswith('ввід: набрано кілька рядків за раз — по одному рядку'),
               '1.6, суд 18, раунд 3: ряд пробілів у підказці показано словами (чужий запит не стане на чистий рядок); у '
               'сирому режимі термінала вставка кількох рядків — помилка, а не одна відповідь',
               f'{v18_.returncode} {v18_.stderr[-200:]!r} | {p3_.returncode} {o3_!r}')
