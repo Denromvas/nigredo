@@ -5249,10 +5249,13 @@ def main():
     x19h_ = run(['-e', '🜂\n← р ¿ ≈ ● 0.4 ξ 1 0\n» ± ν 「5」'], env)
     x19s_ = run(['--розмір', '1000', '-e', '🜂\n← р ξ ☠ μ … 1 200 λi i\n» 【§ р 「значення」 ρ § р 「текст」】\n'
                  '← s ⁀ μ … 1 49 λi 「' + '\\」' * 10 + '」 「」\n← д ξ ☠ 【s】\n'
-                 '» 【ρ § д 「текст」 § д 「значення」 ∋ § д 「текст」 「… (обрізано: --розмір)」 ρ ☂ ☠ 【s】 λe e】'], env)
+                 '» 【ρ § д 「текст」 § д 「значення」 § д 「обрізано」 ρ ☂ ☠ 【s】 λe e】\n» ρ 【【д】】'], env)
+    x19t_ = [run(['--розмір', m, '-e', '🜂\n» ξ ÷ 1 ν 「0」'], env) for m in ('40', '60')]
     x19m_ = tmp / 'кс19'
     x19m_.mkdir(exist_ok=True)
-    (x19m_ / 'мод.ngr').write_text('🜂\n← спроба λx ξ ÷ 1 x\n', encoding='utf-8')
+    (x19m_ / 'суб.ngr').write_text('🜂\n⊃ 「мод.ngr」 【「спроба」 「впасти」】\n» 🜁 「п」 「н」 【】 впасти 0\n', encoding='utf-8')
+    (x19m_ / 'мод.ngr').write_text('🜂\n← спроба λx ξ ÷ 1 x\n\n← впасти λx ÷ 1 x\n', encoding='utf-8')
+    x19u_ = run([str(x19m_ / 'суб.ngr')], env)
     (x19m_ / 'гол.ngr').write_text('🜂\n⊃ 「мод.ngr」 【「спроба」】\n» § спроба 0 「місце」\n» § ξ ÷ 1 ν 「0」 「місце」\n',
                                    encoding='utf-8')
     x19r_ = run(['--слід', str(x19m_ / 'гол.jsonl'), str(x19m_ / 'гол.ngr')], env)
@@ -5263,11 +5266,14 @@ def main():
               for i in range(2)]
     check(x19_.returncode == 0 and x19_.stdout == '0.4\n0\n0.4\n『「к」 1』\n【「μ」 1】\n【「μ」 1】\n'
           and x19h_.returncode == 0 and x19h_.stdout == '1\n'
-          and x19s_.returncode == 0 and x19s_.stdout.startswith('【∅ 693】\n【9') and x19s_.stdout.endswith(' ∅ ● 984】\n')
+          and x19s_.returncode == 0 and x19s_.stdout.startswith('【∅ 6') and x19s_.stdout.endswith(' ∅ ● 984】\n1\n')
+          and x19t_[0].returncode == 1 and 'ξ: значення завелике' in x19t_[0].stderr and x19t_[1].returncode == 0
           and x19r_.returncode == 0 and x19r_.stdout == '∅\n【4 7】\n' and 'ξ — 2' in x19v_.stdout
-          and all(r.returncode == 0 for r in x19k_) and abs(x19kk_[0] - x19kk_[1]) <= 5,
-          '1.7, суд 19: ξ не підіймає впевненості й не обходить ⚗; словник понад --розмір — без значення ☠, потім з обрізаним '
-          'текстом; ціна — як ☂; 🜁 не губить значення й цикл; цикл — найближчий; місце з коду модуля — ∅; канал завершення '
+          and all(r.returncode == 0 for r in x19k_) and abs(x19kk_[0] - x19kk_[1]) <= 5
+          and x19u_.returncode == 1 and x19u_.stderr.strip().endswith('✗ 4:13 у субагенті «п»: ÷: ділення на нуль'),
+          '1.7, суд 19: ξ не підіймає впевненості й не обходить ⚗; словник понад --розмір — «обрізано», без значення ☠ і не '
+          'більший за текст ☂ (його можна вкласти); --розмір 40 — менший за словник помилки; ціна — як ☂; текст помилки '
+          '🜁 у модулі — як у 1.6; 🜁 не губить значення й цикл; цикл — найближчий; місце з коду модуля — ∅; канал завершення '
           'ξ не чіпає; --перевірити-слід рахує ξ окремо',
           f'{x19_.returncode} {x19_.stdout!r} {x19_.stderr[-300:]} | {x19h_.stdout!r} | {x19s_.returncode} {x19s_.stdout[-200:]!r} '
           f'{x19s_.stderr[-200:]} | {x19r_.stdout!r} {x19r_.stderr[-200:]} | {x19v_.stdout[-300:]} | {x19kk_}')
