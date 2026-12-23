@@ -1,0 +1,6 @@
+※ очікується: 0
+※ прапорці: --кроки 20000
+※ (a|aa)+$ і (?i)(?:a+A)+$ (обхід старої перевірки, суд 6) — лінійно
+🜂 「неоднозначні альтернативи — лінійно」 【】
+» ρ ⌕ 「aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!」 「^(a|aa)+$」
+» ρ ⌕ 「aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!」 「(?i)(?:a+A)+$」
