@@ -1,0 +1,4 @@
+127.0.0.1 a.site.test /
+127.0.0.1 b.site.test /
+127.0.0.1 c.site.test /
+127.0.0.1 b.site.test /%D0%B4%D1%83%D0%B1%D0%BB%D1%8C

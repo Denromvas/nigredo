@@ -1,0 +1,2 @@
+ПРОКСІ: GET http://a.pub.test/ HTTP/1.1
+ПРОКСІ: CONNECT a.pub.test:443 HTTP/1.1

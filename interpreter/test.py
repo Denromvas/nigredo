@@ -4961,14 +4961,14 @@ def main():
     del Hits.seen[:]
     (hd_ / 'суд18.ngr').write_text(f'🜂 「обходи шаблону (суд 18)」 【「взяти:*:{hport_}」】\n'
                                   f'∀ 【「%31%32%37.0.0.1」 「localhos%74」 「127%2e0%2e0%2e1」 「localhost.」 「[fe80::1%25lo]」 '
-                                  f'「ніде.invalid」】 λхост » ☂ ρ 🜔взяти 〔http://{{хост}}:{hport_}/обхід〕 λe e\n', encoding='utf-8')
+                                  f'「nide.invalid」】 λхост » ☂ ρ 🜔взяти 〔http://{{хост}}:{hport_}/обхід〕 λe e\n', encoding='utf-8')
     h18_ = run([str(hd_ / 'суд18.ngr')], hon_)
     (hd_ / 'вужче18.json').write_text(json.dumps({'дозволено': [f'мережа.взяти:*:{hport_}']}), encoding='utf-8')
     h19_ = run(['--дозволи', str(hd_ / 'вужче18.json'), str(hd_ / 'названий.ngr')], hboth_)
     h20_ = run(['--перевірити', str(hd_ / 'шаблон.ngr')], hoff_)
     h21_ = run(['--перевірити', '--json', str(hd_ / 'шаблон.ngr')], hon_)
     h21j_ = json.loads(h21_.stdout) if h21_.stdout.startswith('{') else {}
-    check(h18_.returncode == 0 and h18_.stdout.count('з шаблонами хостів — без «%» і крапки наприкінці в хості') == 5
+    check(h18_.returncode == 0 and h18_.stdout.count('хост під шаблоном — лише одним записом') == 5
           and h18_.stdout.count('а його імені тут не розвʼязати') == 1 and not Hits.seen
           and h19_.returncode == 0 and 'хост дозволено лише шаблоном' in h19_.stdout and not Hits.seen
           and 'ШАБЛОН ХОСТІВ' in h20_.stdout and 'НЕ вмикав' in h20_.stdout
@@ -4977,6 +4977,42 @@ def main():
           'розвʼязати, — відмова (не друге розвʼязування без перевірки); звуження --дозволи до шаблону знімає й виняток '
           'названого власником хоста; --перевірити (і --json) попереджає про шаблон',
           h18_.stdout + h18_.stderr + h19_.stdout + h19_.stderr + h20_.stdout + h21_.stdout[:800] + str(Hits.seen))
+    # суд 18, раунд 2: хост під шаблоном — одним записом (інші записи IPv4, юнікодні крапки й літери обходили квоту
+    # названого хоста); no_proxy=хост:порт (обхід проксі за портом) і порожня відповідь DNS — зʼєднання однаково
+    # перевіряється: «перевʼязка» DNS (спершу загальнодоступна адреса, потім 127.0.0.1) до лічильника не доходить
+    hcan_ = [h for h, w in (('api.example.com', True), ('xn--e1afmkfd.xn--j1amh', True), ('127.0.0.1', True), ('::1', True),
+                            ('0177.0.0.1', False), ('0x7f000001', False), ('2130706433', False), ('93.184.55330', False),
+                            ('localhost.', False), ('ａｐｉ.x.com', False), ('api。x。com', False), ('0:0:0:0:0:0:0:1', False),
+                            ('fe80::1%lo', False), ('1.2.3', False), ('0x7f.1', False), ('a_b.com', False))
+             if bool(M._canon_host(h)) is not w]
+    (hd_ / 'записи.ngr').write_text(f'🜂 「інші записи хоста (суд 18, раунд 2)」 【「взяти:*:{hport_}」】\n'
+                                   f'∀ 【「0x7f000001」 「2130706433」 「0177.0.0.1」 「127.1」】 λхост » ☂ ρ 🜔взяти '
+                                   f'〔http://{{хост}}:{hport_}/запис〕 λe e\n', encoding='utf-8')
+    h22_ = run([str(hd_ / 'записи.ngr')], hon_)
+    hrebind_ = ('import sys, socket; sys.path.insert(0, sys.argv[1]); import nigredo as n\n'
+                'real = socket.getaddrinfo; calls = []\n'
+                'def fake(host, port, *a, **k):\n'
+                '    if host != "rebind.test": return real(host, port, *a, **k)\n'
+                '    calls.append(1)\n'
+                '    if sys.argv[2] == "порожньо": return []\n'
+                '    ip = "93.184.216.34" if len(calls) == 1 else "127.0.0.1"\n'
+                '    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]\n'
+                'socket.getaddrinfo = fake\n'
+                'sys.exit(n.main(sys.argv[3:]))')
+    (hd_ / 'перевʼязка.ngr').write_text(f'🜂 「перевʼязка DNS」 【「взяти:*:{hport_}」】\n'
+                                       f'» ☂ 🜔взяти 「http://rebind.test:{hport_}/перевʼязка」 λe e\n', encoding='utf-8')
+    henv_ = {k: v for k, v in hon_.items() if k.lower() not in ('http_proxy', 'https_proxy', 'no_proxy', 'all_proxy')}
+    h23_ = subprocess.run([sys.executable, '-c', hrebind_, str(ROOT / 'interpreter'), 'перевʼязка', str(hd_ / 'перевʼязка.ngr')],
+                          capture_output=True, text=True,
+                          env=dict(henv_, http_proxy='http://127.0.0.1:9', no_proxy=f'rebind.test:{hport_}'))
+    h24_ = subprocess.run([sys.executable, '-c', hrebind_, str(ROOT / 'interpreter'), 'порожньо', str(hd_ / 'перевʼязка.ngr')],
+                          capture_output=True, text=True, env=henv_)
+    check(not hcan_ and h22_.returncode == 0 and h22_.stdout.count('хост під шаблоном — лише одним записом') == 4
+          and h23_.returncode == 0 and 'хост дозволено лише шаблоном' in h23_.stdout
+          and h24_.returncode == 0 and 'а його імені тут не розвʼязати' in h24_.stdout and not Hits.seen,
+          '1.5, суд 18, раунд 2: хост під шаблоном — одним записом (0x7f000001, 2130706433, 0177.0.0.1, юнікодні крапки — '
+          'відмова); no_proxy=хост:порт і перевʼязка DNS — зʼєднання перевірено, запиту немає; порожня відповідь DNS — відмова',
+          f'{hcan_} | {h22_.stdout}{h22_.stderr} | {h23_.stdout}{h23_.stderr[-300:]} | {h24_.stdout}{h24_.stderr[-300:]} | {Hits.seen}')
     hsrv_.shutdown()
 
     # 1.6, 🜔ввід (spec/пропозиції/потреби_оглядача.md): рядок, який людина набрала в терміналі. Термінал тут — псевдотермінал
@@ -5105,6 +5141,27 @@ def main():
               'про слід — раз; задовгий рядок відкинуто цілим (наступний ввід бере новий набір); Ctrl-C зупиняє програму (код 130)',
               f'{v12_.returncode} {v12_.stderr[-200:]} | {v13_.returncode} {v13_.stdout!r} {v13_.stderr[-300:]!r} | '
               f'{v14_.returncode} {v14_.stdout!r} {v14_.stderr[-200:]!r}')
+        # суд 18, раунд 2: Ctrl-C зупиняє й 🜔процес (його група — окремий сеанс), підказка — не довша за 200 символів,
+        # задовгий рядок, закінчений Ctrl-D, не їсть наступного набору
+        vh2_ = tmp / 'власник_ввід2'
+        vh2_.mkdir()
+        (vh2_ / 'дозволи.json').write_text(json.dumps({'дозволено': ['ввід', 'процес:sh']}, ensure_ascii=False), encoding='utf-8')
+        venv2_ = dict(env, NIGREDO_HOME=str(vh2_))
+        vmark_ = tmp / 'після_ctrlc.txt'
+        (vd_ / 'процес.ngr').write_text(f'🜂 「процес і Ctrl-C」 【「процес:sh」 「ввід」】\n'
+                                        f'» 🜔процес 【「sh」 「-c」 「sleep 2; echo так > {vmark_}」】\n', encoding='utf-8')
+        v15_ = tty_([str(vd_ / 'процес.ngr')], [b''], venv2_, sigint=True)
+        time.sleep(3)
+        (vd_ / 'довга.ngr').write_text('🜂 「довга підказка」 【「ввід」】\n» 🜔ввід ⁀ μ … 1 3000 λi 「 」 「」\n', encoding='utf-8')
+        v16_ = tty_([str(vd_ / 'довга.ngr')], [b'x\n'], venv_)
+        v17_ = tty_(['--розмір', '50', str(vd_ / 'два.ngr')], [b'a' * 400, b'\x04', b'ok\n'], venv_)
+        check(v15_.returncode == 130 and not vmark_.exists()
+              and v16_.returncode == 0 and '… (ще 2800 символів)' in v16_.stderr and len(v16_.stderr) < 600
+              and v17_.returncode == 0 and v17_.stdout.endswith('друге: ok\n'),
+              '1.6, суд 18, раунд 2: Ctrl-C зупиняє й процес, запущений програмою (дії після нього немає); підказка — до 200 '
+              'символів («ввід › » лишається на екрані); задовгий рядок із Ctrl-D — наступний ввід бере новий набір',
+              f'{v15_.returncode} {vmark_.exists()} {v15_.stderr[-200:]!r} | {v16_.returncode} {v16_.stderr[-200:]!r} | '
+              f'{v17_.returncode} {v17_.stdout!r} {v17_.stderr[-200:]!r}')
         # --тести: кожен тест — окремим процесом зі stdin /dev/null, хоч ngr --тести й запущено з термінала: тест не читає
         # термінала того, хто їх запускає (набране тут тест не побачить — 🜔ввід у ньому дає помилку, і ☂ її ловить)
         vtd_ = tmp / 'ввід_тести'

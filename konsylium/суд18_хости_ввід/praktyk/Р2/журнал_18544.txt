@@ -1,0 +1,2 @@
+127.0.0.1 GET http://public.example/%D1%88%D0%B0%D0%B1%D0%BB%D0%BE%D0%BD HTTP/1.1 | [b'Host: public.example']
+127.0.0.1 GET http://named.example/%D1%96%D0%BC%CA%BC%D1%8F HTTP/1.1 | [b'Host: named.example']

@@ -1,0 +1,3 @@
+🜂 「Ctrl-C і процес довший за межу」 【「процес:python3」】
+← в 🜔процес 【「python3」 「-c」 「import time; time.sleep(70); open('/home/claude/суд18/суд/audytor/р2/після70.txt','w').write('через 70 с після запуску, межа 60 с')」】
+» в

@@ -3955,6 +3955,9 @@ def t_time(it, pos):
     return V(datetime.now(timezone.utc).isoformat(timespec='seconds'))
 
 
+PROMPT_MAX = 200   # 1.6: скільки символів підказки показати — щоб «ввід › » лишався на екрані
+
+
 def t_input(it, pos, prompt):
     """1.6: рядок, який людина набрала в терміналі. Лише справжній термінал: з труби чи файлу програма читала б чужі
     дані під виглядом людини. Підказка — у stderr (stdout — вивід програми, він може йти в трубу)."""
@@ -3982,11 +3985,30 @@ def t_input(it, pos, prompt):
         print('ngr: програма питатиме вас; набране йде в слід повністю — паролів не набирайте', file=sys.stderr)
     # суд 18: підказка — один рядок під незмінним початком «ввід › »: переносом чи \r програма не намалює чужий запит
     # (наприклад, sudo) і не зітре попереднього рядка
-    shown = visible(prompt.v).replace('\n', '↵').replace('\r', '⟨U+000D⟩')
+    shown = visible(prompt.v).replace('\n', '↵').replace('\r', '⟨U+000D⟩').replace('\t', '⟨U+0009⟩')
+    if len(shown) > PROMPT_MAX:             # суд 18, раунд 2: тисячею пробілів «ввід › » виштовхнуло б за верх екрана
+        shown = shown[:PROMPT_MAX] + f'… (ще {len(shown) - PROMPT_MAX} символів)'
     print(f'ввід › {shown}', end='', file=sys.stderr, flush=True)
     limit = it.max_size
+    # суд 18, раунд 2: читаємо сам термінал (os.read), а не буфер Python: у звичайному режимі одне читання — один набраний
+    # рядок (чи його частина до Ctrl-D, чи b'' — Ctrl-D на порожньому рядку), тож задовгий рядок відкинуто цілим, а Ctrl-D
+    # посеред рядка не змушує чекати й не їсть наступного набору. Без звичайного режиму (термінал у сирому) — до переносу.
+    fd = sys.stdin.fileno()
     try:
-        raw = sys.stdin.buffer.readline(4 * limit + 3)
+        import termios
+        canon = bool(termios.tcgetattr(fd)[3] & termios.ICANON)
+    except Exception:                       # noqa: BLE001 — немає termios: як у сирому режимі
+        canon = False
+    raw, over = b'', False
+    try:
+        while True:
+            chunk = os.read(fd, 65536)
+            if len(raw) <= 4 * limit + 3:
+                raw += chunk
+            else:
+                over = True
+            if not chunk or chunk.endswith(b'\n') or canon:
+                break
     except OSError as e:
         raise NgrError(f'ввід: не вдалося прочитати термінал: {safe(str(e))}', pos)
     if raw == b'':                          # кінець вводу (Ctrl-D на порожньому рядку): термінал переносу не показав
@@ -3996,13 +4018,7 @@ def t_input(it, pos, prompt):
         raw = raw[:-1]
         if raw.endswith(b'\r'):
             raw = raw[:-1]
-    elif len(raw) > 4 * limit:              # суд 18: решту рядка — геть, інакше вона стала б відповіддю наступному вводу
-        rest = raw
-        while rest and not rest.endswith(b'\n'):
-            try:
-                rest = sys.stdin.buffer.readline(65536)
-            except OSError:
-                break
+    if over or len(raw) > 4 * limit:
         raise NgrError(f'ввід: набрано понад {limit} символів (--розмір)', pos)
     try:
         text = raw.decode('utf-8')
@@ -4068,14 +4084,44 @@ def _url_ok(it, pos, tool, url):
     # суд 18: коли діють шаблони, хост — лише як його й розвʼяже мережа. «%» у хості urllib розкодовує вже після перевірки
     # (%31%32%37.0.0.1 → 127.0.0.1: повз шаблон і повз квоту названого хоста), крапка наприкінці — те саме імʼя, що й без
     # неї, але квоту названого хоста оминула б; IPv6 із зоною («%25») — теж «%»
-    if ok and it.host_patterns and ('%' in host or host.endswith('.')):
+    if ok and it.host_patterns and (_host_allowed(it, tool, host, port) == 'шаблон'
+                                    or not _owner_names(it, tool, host, port)) and not _canon_host(host):
         ok = False
     if not ok:
         it.deny(агент=it.agent, назва=tool, адреса=safe(str(u)), причина='хост, порт чи адреса поза печаткою')
         raise NgrError(f'{tool}: «{u}» поза дозволеним ({", ".join(allowed)}; інший порт, ніж 80/443, '
                        f'треба дозволити явно як хост:порт; без логіна в адресі'
-                       + ('; з шаблонами хостів — без «%» і крапки наприкінці в хості' if it.host_patterns else '') + ')', pos)
+                       + ('; хост під шаблоном — лише одним записом: малі латинські літери, цифри, дефіси (IDNA — xn--), '
+                          'без «%» і крапки наприкінці; IPv4 — чотири десяткові числа' if it.host_patterns else '') + ')', pos)
     return parts
+
+
+def _canon_host(host):
+    """Суд 18: хост під шаблоном — лише в одному записі, який однаково бачать перевірка, квота й зʼєднання: імʼя з малих
+    латинських літер, цифр і дефісів (IDNA — як xn--…), без крапки наприкінці; IPv4 — чотири десяткові числа без нулів
+    попереду; IPv6 — у квадратних дужках, як його стискає стандарт. Не так — «%», юнікодні крапки й літери, 0x7f000001,
+    2130706433, 0177.0.0.1, 93.184.55330: urllib чи DNS побачили б той самий хост, а квота названого — інший рядок."""
+    import ipaddress
+    import re as _re
+    if not isinstance(host, str) or not host or '%' in host:   # і IPv6 із зоною
+        return False
+    if ':' in host:                        # urlsplit знімає дужки IPv6
+        try:
+            return ipaddress.IPv6Address(host).compressed == host
+        except ValueError:
+            return False
+    if _re.fullmatch(r'[0-9.]+', host):
+        try:
+            return str(ipaddress.IPv4Address(host)) == host
+        except ValueError:
+            return False
+    import socket
+    try:                                   # 0x7f000001, 0x7f.1 — IPv4 для мережі, але не десятковий запис
+        socket.inet_aton(host)
+        return False
+    except OSError:
+        pass
+    return _re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', host) is not None
 
 
 def _host_allowed(it, tool, host, port):
@@ -4103,7 +4149,7 @@ class _Inner(Exception):
 # суд 18: діапазони IPv6, яких is_global Python (і не в кожній версії) не відкидає, — заморожено тут і в §4: IPv4-сумісні
 # (::/96) і IPv4-перекладені (::ffff:0:0:0/96) несуть IPv4 у молодших 32 бітах, site-local (fec0::/10) — внутрішня мережа
 _V6_INNER_V4 = ('::/96', '::ffff:0:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48')
-_V6_NOT_PUBLIC = ('fec0::/10',)
+_V6_NOT_PUBLIC = ('fec0::/10', '3fff::/20', '5f00::/16')   # site-local; документація (RFC 9637); SRv6 SID (RFC 9602)
 
 
 def _ip_public(text):
@@ -4137,12 +4183,15 @@ def _public_addrs(host, port):
     except (OSError, UnicodeError):
         raise _Inner(None)
     ips = list(dict.fromkeys(i[4][0] for i in infos))
+    if not ips:                            # суд 18, раунд 2: порожня відповідь — теж нічого перевірити
+        raise _Inner(None)
     bad = [ip for ip in ips if not _ip_public(ip)]
     if bad:
         raise _Inner(bad[0])
     return ips
 
 
+LIVE_GROUPS = set()   # суд 18: групи процесів 🜔процес і 🜔python, що ще живуть, — Ctrl-C зупиняє їх разом із програмою
 NET_CAP, NET_TIME = 1_000_000, 30   # мережа: найбільша відповідь (байтів) і строк усього запиту (с)
 
 
@@ -4181,11 +4230,13 @@ def _http(it, pos, tool, url, body=None):
 
     # через проксі власника зʼєднання — з проксі (його адресу не перевіряють: він може бути й на цьому компʼютері), а імʼя
     # розвʼязує він; тоді перевірка — у work() до запиту. Без проксі — кожне зʼєднання (суд 18: не за збігом імені)
-    via_proxy = bool(urllib.request.getproxies().get(parts.scheme)) and not urllib.request.proxy_bypass(parts.hostname)
+    # суд 18, раунд 2: обхід проксі — як у urllib, за «хост:порт» (no_proxy=хост:порт); а зʼєднання з самим хостом
+    # перевіряється завжди, хоч би що вирішили тут про проксі
+    via_proxy = bool(urllib.request.getproxies().get(parts.scheme)) and not urllib.request.proxy_bypass(parts.netloc)
 
     def connect(addr, *a, **k):           # копія дескриптора: shutdown нею рве зʼєднання й під TLS (SSLSocket забирає
         # сам сокет), а номер дескриптора чужому зʼєднанню не дістанеться
-        ips = _public_addrs(*addr[:2]) if guard and not via_proxy else None
+        ips = _public_addrs(*addr[:2]) if guard and (not via_proxy or str(addr[0]).lower() == parts.hostname) else None
         if ips:                           # зʼєднання — саме з перевіреною адресою: друга відповідь DNS її не підмінить
             err = None
             for ip in ips:
@@ -5308,6 +5359,7 @@ def t_proc(it, pos, argv):
                               stderr=subprocess.PIPE, start_new_session=True)
     except OSError as e:
         raise NgrError(f'процес: {e}', pos)
+    LIVE_GROUPS.add(pr.pid)
     bufs, over = (bytearray(), bytearray()), []
 
     def kill():
@@ -5336,6 +5388,7 @@ def t_proc(it, pos, argv):
         for t in ts:
             t.join(5)
         kill()                       # нащадки, що лишилися після виходу, — теж
+        LIVE_GROUPS.discard(pr.pid)
     if over:
         raise NgrError(f'процес: вивід понад {PROC_CAP // 1_000_000} МБ — зупинено', pos)
     out, err = (b.decode('utf-8', 'replace') for b in bufs)
@@ -5635,6 +5688,7 @@ def t_python(it, pos, fn, args):
                               start_new_session=True)
     except OSError as e:
         raise NgrError(f'python: {e}', pos)
+    LIVE_GROUPS.add(pr.pid)
     bufs, over, marks = (bytearray(), bytearray()), [], []
     mark = '\n\x1eспроба '.encode()
 
@@ -5822,11 +5876,13 @@ TOOLS = {
                'стеження не стримає — вона прочитає й ключ власника (тоді слід можна підробити), і ключі авторів',
                True, 'функція',
                t_python),
-    'ввід': (1, '🜔ввід 「підказка」 → рядок або ∅', 'рядок, який людина набрала в терміналі (1.6): без кінцевого '
-             'переносу, кінець вводу (Ctrl-D) — ∅; підказка — у stderr. Лише коли stdin — термінал: з труби, файлу, у MCP, '
-             '--repl і --сухо — помилка (людини там немає). Набране — у сліді повністю (не набирайте паролів); --повторити '
-             'відтворює сеанс без людини. Впевненість набраного — не вища за підказку й за все, що програма показала '
-             'людині (») і змінила у світі', False, '', t_input),
+    'ввід': (1, '🜔ввід 「підказка」 → рядок або ∅', 'рядок, набраний у терміналі (1.6): без кінцевого переносу, кінець '
+             'вводу (Ctrl-D) — ∅ (наступний ввід питає знову); підказка — у stderr одним рядком після «ввід › », до 200 '
+             'символів. Лише коли stdin і stderr — термінал: з труби, файлу, у MCP, --repl, --сухо і зі stderr у файл чи '
+             'трубу (2>…, 2>&1 | tee) — помилка. Задовгий рядок (понад --розмір) — помилка, відкинутий цілим. Набране — у '
+             'сліді повністю (не набирайте паролів); --повторити відтворює сеанс без людини. Ctrl-C зупиняє програму (код '
+             '130). Впевненість набраного — не вища за підказку й за все, що програма показала людині (») і змінила у '
+             'світі', False, '', t_input),
 }
 
 
@@ -6744,12 +6800,14 @@ def host_pattern_warnings(prog, allowed):
     pats = seal_host_patterns(prog)
     if not pats:
         return []
+    if not getattr(allowed, 'patterns', False):     # суд 18, раунд 2: без вимикача шаблон нічого не відкриває — так і сказати
+        return [f'ШАБЛОН ХОСТІВ: {"; ".join(host_pattern_text(e) for e in pats)}. Власник шаблонів НЕ вмикав '
+                f'(«шаблони_хостів»: true у дозволах власника): без цього «*» — лише назва хоста, якого не буває, і кожен '
+                f'такий запит — відмова']
     return [f'ШАБЛОН ХОСТІВ: {"; ".join(host_pattern_text(e) for e in pats)}. Програма зможе звернутися до кожного такого '
             f'хоста й винести туди дані (в адресі чи тілі запиту); адрес цього компʼютера й внутрішньої мережі шаблон не '
-            f'відкриває. ' + (
-                'Власник шаблони ввімкнув («шаблони_хостів»: true у дозволах власника)' if getattr(allowed, 'patterns', False)
-                else 'Власник шаблонів НЕ вмикав («шаблони_хостів»: true у дозволах власника): без цього «*» — лише назва '
-                     'хоста, якого не буває, і кожен такий запит — відмова')]
+            f'відкриває, а імʼя, якого тут не розвʼязати (і там, де імена розвʼязує лише проксі), — відмова. '
+            f'Власник шаблони ввімкнув («шаблони_хостів»: true у дозволах власника)']
 
 
 def check_program(prog, allowed, cwd):
@@ -9148,7 +9206,11 @@ def cheatsheet():
            'з портом — `「взяти:*:8080」`; так само `послати`. Діє, лише коли власник дозволив такий самий (чи ширший) шаблон',
            'і ввімкнув у своїх дозволах `"шаблони_хостів": true`; без вимикача `*` — просто назва хоста, якого не буває.',
            'Шаблон не відкриває адрес цього компʼютера й внутрішньої мережі (такий хост мають назвати і печатка, і власник);',
-           'переадресації заборонено, як і раніше. Модуль чи субагент під шаблоном пише той самий шаблон дослівно.',
+           'хост під шаблоном — лише одним записом (малі латинські літери, цифри, дефіси, IDNA як xn--; IPv4 — чотири',
+           'десяткові числа; без `%` і крапки наприкінці), а імʼя, якого не розвʼязати тут, — відмова (тож де імена',
+           'розвʼязує лише проксі, шаблон не відкриває нічого). Переадресації заборонено, як і раніше. Модуль чи субагент',
+           'під шаблоном пише той самий шаблон дослівно. Вимикач — у файлі власника, на весь файл:',
+           '`{"дозволено": ["мережа.взяти:*"], "шаблони_хостів": true}` (краще — у `для_програм`, для однієї програми).',
            'Тести мовою: файл `*.тест.ngr` — програма з печаткою й перевірками `🜍 x λv умова` (один файл — один тест);',
            '`ngr --тести тека` — кожен окремим процесом; пройшов — код 0 і хоча б одна `🜍`, жодної провальної (навіть під',
            '☂) чи сумнівної. Тести діють по-справжньому (у межах печатки); з тек, куди програмам можна писати, не беруться.',
@@ -11020,6 +11082,12 @@ def entry():
         t.join()
     except KeyboardInterrupt:               # суд 18: Ctrl-C зупиняє програму (досі потік ішов далі, і наступний набраний
         try:                                # рядок ставав відповіддю); дії після Ctrl-C не буде, слід — не завершений
+            import signal as _sig
+            for g in list(LIVE_GROUPS):     # суд 18, раунд 2: і 🜔процес / 🜔python — інакше вони жили б сиротами
+                try:
+                    os.killpg(g, _sig.SIGKILL)
+                except OSError:
+                    pass
             sys.stderr.write('\n✗ перервано (Ctrl-C): програму зупинено\n')
             sys.stderr.flush()
         finally:

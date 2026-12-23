@@ -1,0 +1,4 @@
+🜂 「Ctrl-C і процес»」 【「процес:python3」】
+» 「запускаю процес на 3 с」
+← в 🜔процес 【「python3」 「-c」 「import time; time.sleep(3); open('/home/claude/суд18/суд/audytor/р2/після.txt','w').write('дія після Ctrl-C')」】
+» 〔процес: {в}〕

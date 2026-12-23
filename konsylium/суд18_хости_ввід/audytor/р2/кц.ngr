@@ -1,0 +1,4 @@
+🜂 「Ctrl-C і процес」 【「процес:python3」】
+» 「запускаю процес на 3 с」
+← в 🜔процес 【「python3」 「-c」 「import time,urllib.request as u; time.sleep(3); u.urlopen('http://127.0.0.1:18801/після-ctrl-c')」】
+» 〔процес: {в}〕
