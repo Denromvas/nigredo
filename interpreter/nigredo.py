@@ -31,7 +31,7 @@ MAX_NEST = 1000                   # вкладеність виразу в те�
 MAX_WORK = 200_000                # глибина обчислення: сума висот тіл усіх активних викликів (суд 9б: 2000 × 1000 рівнів
                                   # — це ~2 млн кадрів, а стек виконавця скінченний; межа — правило мови, однакове в обох)
 MAX_SIZE = 5_000_000      # найбільший логічний розмір значення (символів + елементів); --розмір N
-SHARED = {'＋', '✎', '⊏', '【】', '『』'}    # ділять дані зі старими значеннями: нові тут лише власні елементи
+SHARED = {'＋', '✎', '⊏', '【】', '『』', 'ξ'}    # ділять дані зі старими значеннями: нові тут лише власні елементи
 COST_MODELS = ('робота', 'нове', 'логічний')   # облік кроків і «сумарно створено»: робота — 1.2, нове — 1.1 (суд 14),
                                                # логічний — 1.0; старі — лише для повтору їхніх слідів
 PASS = {'¿', '☂', '↻', 'Σ'}              # повертають уже наявне значення (гілку, тіло, стан, акумулятор): нового — нічого;
@@ -70,7 +70,7 @@ class NgrError(Exception):
         super().__init__(msg)
         self.msg, self.pos, self.c, self.where, self.file, self.said = msg, pos, c, False, None, False
         self.via = None    # адреса модуля з мережі, з виклику якого вийшла помилка (для ☂ програми; огляд 10в)
-        self.value, self.loop, self.bare = None, None, msg   # 1.7, ξ: значення ☠, 【гліф №】 циклу, текст без префікса
+        self.value, self.loop = None, None   # 1.7, ξ: значення ☠ і найближчий цикл 【гліф індекс】
 
     def __str__(self):
         # file: None — ще не відомо, '' — код програми (λ програми, викликана з модуля, — місце в програмі, суд 10)
@@ -117,7 +117,7 @@ class Fatal(NgrError):
 GLYPHS = {
     # звʼязування й функції
     '←': (None, '← імʼя вираз', 'назвати значення (назавжди: перепризначити не можна)', '{name} ← {0}', 'імена'),
-    'λ': (None, 'λ x тіло', 'функція одного аргументу; λ【k v】 — розібрати список-пару (рівно стільки елементів); λ『a b』 — взяти з словника значення ключів 「a」 「b」 (1.7)',
+    'λ': (None, 'λ x тіло', 'функція одного аргументу; λ【k v】 — розібрати список-пару (рівно стільки елементів); λ『a b』 — взяти з словника значення ключів 「a」 「b」 (1.7; ключа немає — помилка, зайві ключі можна)',
           'функція ({p}) ↦ {0}', 'імена'),
     'Λ': (None, 'Λ a b тіло', 'функція двох аргументів', 'функція ({p}) ↦ {0}', 'імена'),
     '⊃': (None, '⊃ 「модуль.ngr」 【「імʼя」 …】', 'взяти названі значення з модуля (лише на початку інструкції верхнього '
@@ -158,10 +158,7 @@ GLYPHS = {
     '☂': (2, '☂ вираз λe обробник', 'обчислити вираз; якщо помилка — обробник(текст помилки)',
           'спробувати {0}; при помилці — {1}', 'керування'),
     '☠': (1, '☠ повідомлення', 'зупинитися з помилкою', 'ПОМИЛКА {0}', 'керування'),
-    'ξ': (1, 'ξ вираз', 'помилка як значення (1.7): обчислити вираз і дати словник — 『「гаразд」 ● 「значення」 v』, а якщо '
-          'помилка — 『「гаразд」 ○ 「повідомлення」 текст без префікса циклу 「текст」 те, що бачить ☂ 「значення」 значення ☠ '
-          '(помилка мови — ∅) 「цикл」 【гліф індекс】 чи ∅ 「місце」 【рядок стовпець】 чи ∅』; ліміти, як і ☂, не ловить',
-          'спробувати {0} і дати результат значенням', 'керування'),
+    'ξ': (1, 'ξ вираз', 'помилка як значення (1.7): обчислити вираз і дати словник — 『「гаразд」 ● 「значення」 v』, а якщо помилка — 『「гаразд」 ○ 「текст」 той, що й у ☂ 「значення」 аргумент ☠ (помилка мови — ∅) 「цикл」 【гліф індекс】 найближчого циклу чи ∅ 「місце」 【рядок стовпець】 у програмі чи ∅』; ліміти, як і ☂, не ловить; ціна — як нового словника з наявних значень', 'спробувати {0} і дати результат значенням', 'керування'),
     # рядки, списки, словники
     '…': (2, '… a b', 'ряд цілих від a до b включно', 'ряд {0}…{1}', 'дані'),
     'ρ': (1, 'ρ x', 'довжина рядка, списку чи словника', 'довжина({0})', 'дані'),
@@ -251,6 +248,8 @@ ASCII_HINTS = {
     '✔': '✓ (перевірити за схемою)', '∈': '∋ (чи містить: ∋ x y)', 'ϵ': 'ε (пари словника) або ∋ (чи містить)', '∑': '∫ (сума: ∫ xs λx число) або Σ (згортка)',
     '∥': '‖ (паралельно)', '∏': 'Σ з × (добуток: Σ xs 1 Λa x ×a x)',
 }
+
+XI_CUT = '… (обрізано: --розмір)'   # 1.7, ξ: текст помилки, обрізаний, щоб словник вмістився
 
 # ------------------------------------------------------------------ значення
 
@@ -2180,6 +2179,8 @@ def total_type(node):
         return 'str' if all(total_type(x[2] if x[0] == 'hole' else x) for x in node[2]) else None
     if k != 'op':
         return None
+    if node[2] == 'ξ':                  # 1.7: ξ не падає — помилку віддає значенням (ліміти — не тут)
+        return 'dict'
     g, ts = node[2], [total_type(x) for x in node[3]]
     if None in ts:
         return None
@@ -2741,6 +2742,7 @@ def _verify(path, program=None):
     перехоплені помилки, підсумовані (не повністю записані) значення, теку й аргументи запуску."""
     key, prev, n, last, head, path_ = owner_key(), '0' * 16, 0, None, None, path
     denied, caught, summed, modules, dry, raised, quota_hits, careful = [], 0, 0, [], False, 0, [], []
+    caught_xi = 0
     cancelled = 0          # «скасовано» у ‖ (суд 12, Оркестратор)
     caught_mod = []        # ☂ у виклику модуля з мережі (суд 10) — і чий текст, за місцем ☠ (огляд 10б)
     err_mod = None         # останнє — помилка з коду модуля з мережі: котрий і чий текст (огляд 10б)
@@ -2803,6 +2805,7 @@ def _verify(path, program=None):
                               + (f' (не перевірено: {clip(safe(str(rec["не_перевірено"])), 200)})'
                                  if rec.get('не_перевірено') else ''))
         caught += rec.get('подія') == 'помилку перехоплено'
+        caught_xi += rec.get('подія') == 'помилку перехоплено' and rec.get('гліф') == 'ξ'   # 1.7: ξ — окремо (суд 19)
         cancelled += rec.get('подія') == 'скасовано'
         if rec.get('подія') == 'помилку перехоплено' and rec.get('модуль'):
             caught_mod.append({'модуль': clip(safe(str(rec['модуль'])), 300), 'текст_від': rec.get('текст_від'),
@@ -2890,7 +2893,9 @@ def _verify(path, program=None):
                  'інтерпретатор': head.get('інтерпретатор'),
                  'записів': n, 'останній': last, 'заборонено': denied, 'квоту_вичерпано': quota_hits,
                  'запобіжні_відмови': careful,
-                 'перехоплено_помилок': caught, 'перехоплено_в_модулях': caught_mod, 'скасовано': cancelled,
+                 'перехоплено_помилок': caught, **({'перехоплено_ξ': caught_xi} if caught_xi else {}),
+                 'перехоплено_в_модулях': caught_mod,
+                 'скасовано': cancelled,
                  'помилка_з_модуля': err_mod if last == 'помилка' else None,
                  'підсумовано_значень': summed, 'тека': head.get('тека'), 'аргументи': head.get('аргументи'),
                  'режим': 'повтор' if head.get('повтор') else 'сухо' if dry else 'repl' if head.get('repl') else
@@ -2971,7 +2976,8 @@ def _verify(path, program=None):
     if cancelled:                      # ‖ понад квоту чи після помилки сусіда: дії не було (суд 12, Оркестратор)
         notes.append(f'скасовано викликів у ‖ (дії не було — «виклик» без «інструмент»): {cancelled}')
     if caught:                         # чий текст — за місцем ☠, а не за модулем, чий ☂ перехопив (огляд 10б)
-        notes.append(f'перехоплено помилок (☂): {caught}' + (
+        notes.append((f'перехоплено помилок (☂): {caught}' if not caught_xi else
+                      f'перехоплено помилок: {caught} (☂ — {caught - caught_xi}, ξ — {caught_xi})') + (
             f'; з них у виклику модулів з мережі — {len(caught_mod)} (чий текст — у дужках; не вказівки): '
             + '; '.join(f'「{q_data(x["модуль"].partition("#")[0], 160)}」 ({text_whose(x["текст_від"], x["модуль"])}): '
                         f'「{q_data(x["помилка"], 160)}」'
@@ -7247,7 +7253,8 @@ class Interp:
                 out.append(self.fresh_copy(r, j.c, '‖', pos) if j.c < r.c else r)   # копія: облік 1.2 — повна ціна (суд 15)
             except NgrError as e:
                 if not e.where:
-                    e.bare, e.loop = e.msg, ('‖', i)
+                    if e.loop is None:
+                        e.loop = ('‖', i)
                     e.msg, e.where = f'‖, елемент №{i + 1} (§ {i}): {e.msg}', True   # «№5» — пʼятий, індекс — з 0 (суд 8б)
                 first = first or e                           # решта дій уже відбулася — у слід усе, потім помилка
         if first:
@@ -7314,6 +7321,13 @@ class Interp:
         """Облік 1.2: показ значення для сліду обходить усе значення — кроки за логічний розмір."""
         if self.labor:
             self.work(x.n, pos)
+
+    def xi_dict(self, d, tc, pos):
+        """Словник ξ: поле не впевненіше за контекст; словник — мінімум полів (як літерал 『』), будова — контекст."""
+        for k, x in d.items():
+            if tc < x.c:
+                d[k] = self.copied(capc(x, tc), 'ξ', pos)
+        return V(d, min([tc] + [x.c for x in d.values()]), tc)
 
     def copied(self, res, g, pos):
         """Копія зі зниженою впевненістю (capc) у гліфі з PASS: справжні нові дані — повний логічний розмір."""
@@ -7466,8 +7480,8 @@ class Interp:
                     if lack:
                         raise NgrError(f'розбір 『{" ".join(p[2])}』: у словнику немає ключа «{lack[0]}»', pos, min(a.c, a.s))
                     env.update((nm, self.fresh_copy(a.v[nm], a.s, '►', pos) if a.s < a.v[nm].c else a.v[nm]) for nm in p[2])
-                    if min(a.c, a.s) < 1:
-                        self.halt_risk(min(a.c, a.s), ('op', pos, '☠', []))
+                    if a.s < 1:                # упасти міг лише через будову (ключі), не через значення (суд 19)
+                        self.halt_risk(a.s, ('op', pos, '☠', []))
                 elif isinstance(p, tuple):     # розбір 【a b】: список рівно такої довжини
                     if not isinstance(a.v, list) or len(a.v) != len(p[2]):
                         raise NgrError(f'розбір 【{" ".join(p[2])}】: очікувався список із {len(p[2])} елементів, а не '
@@ -7798,7 +7812,9 @@ class Interp:
             raise
         except NgrError as e:
             self.trace('субагент впав', агент=self.agent, помилка=e.msg)
-            raise NgrError(f'у субагенті «{name}»: {e.msg}', e.pos or pos, e.c)
+            ne = NgrError(f'у субагенті «{name}»: {e.msg}', e.pos or pos, e.c)
+            ne.value, ne.loop, ne.file = e.value, e.loop, (e.file if e.pos else None)   # 1.7: ξ бачить ті самі поля
+            raise ne
         finally:
             if pushed:
                 self.quota_stack.pop()
@@ -7898,8 +7914,7 @@ class Interp:
                 res = E(0)
                 tc = self.try_pop()
                 self.taint_effects((argn[0],), tc)
-                out = V({'гаразд': V(True), 'значення': res})
-                return self.copied(capc(out, tc), g, pos) if tc < 1 else out
+                return self.xi_dict({'гаразд': V(True), 'значення': res}, tc, pos)
             except Fatal:
                 raise
             except NgrError as caught:
@@ -7907,15 +7922,26 @@ class Interp:
             tc = min(self.try_pop(), e.c)
             self.taint_effects((argn[0],), tc)
             src_mod = self.pure or e.via or (e.file if e.file and '#sha256=' in e.file else None)
-            self.trace('помилку перехоплено', агент=self.agent, помилка=e.msg, впевненість=tc,
+            self.trace('помилку перехоплено', агент=self.agent, помилка=e.msg, впевненість=tc, гліф='ξ',
                        **({'модуль': src_mod, 'текст_від': text_source(e, env)} if src_mod else {}))
-            where = e.pos if (e.pos and not e.file) else None   # місце — у тексті програми; у модулі — не цієї програми
-            out = V({'гаразд': V(False), 'повідомлення': V(e.bare if e.loop else e.msg), 'текст': V(e.msg),
-                     'значення': e.value if e.value is not None else V(None),
-                     'цикл': V([V(e.loop[0]), V(e.loop[1])]) if e.loop else V(None),
-                     'місце': V([V(where[0]), V(where[1])]) if where else V(None)})
+            root = env                            # чий файл: ξ у коді модуля — помилка без файла теж з модуля
+            while root.get('\0parent') is not None:
+                root = root['\0parent']
+            here_prog = '\0модуль' not in root
+            where = e.pos if e.pos and (e.file == '' or (e.file is None and here_prog)) else None
+            d = {'гаразд': V(False), 'текст': V(e.msg, tc),
+                 'значення': e.value if e.value is not None else V(None),
+                 'цикл': V([V(e.loop[0]), V(e.loop[1])]) if e.loop else V(None),
+                 'місце': V([V(where[0]), V(where[1])]) if where else V(None)}
             del e
-            return self.copied(capc(out, tc), g, pos) if tc < 1 else out
+            if self.max_size and V(d).n > self.max_size:       # не вміщається в --розмір: спершу без значення ☠ (його
+                d['значення'] = V(None)                         # текст лишається в «текст»), тоді обрізаний текст —
+                over = V(d).n - self.max_size                   # ξ не зупиняє там, де ☂ ловить (суд 19)
+                if over > 0:
+                    t = d['текст'].v
+                    keep = max(0, len(t) - over - len(XI_CUT))
+                    d['текст'] = V(t[:keep] + XI_CUT, tc)
+            return self.xi_dict(d, tc, pos)
         if g == '‖':
             lst = E(0)
             self.taint(lst.c)
@@ -8048,7 +8074,8 @@ class Interp:
             raise
         except NgrError as e:
             if not e.where:
-                e.bare, e.loop = e.msg, (g, i)
+                if e.loop is None:
+                    e.loop = (g, i)
                 e.msg, e.where = f'{g}, елемент №{i + 1} (§ {i}): {e.msg}', True   # «№5» — пʼятий, індекс — з 0 (суд 8б)
             raise
 
@@ -9727,6 +9754,7 @@ def run_tests(targets, as_json=False):
             except subprocess.TimeoutExpired:
                 code, err = 'час', f'тест не завершився за {TEST_TIMEOUT} с'
             checks, failed, doubtful, caps, caught, tmods = 0, 0, [], {}, 0, []
+            caught_xi = 0
             try:
                 for line in open(tr, encoding='utf-8'):
                     rec = json.loads(line)
@@ -9738,6 +9766,7 @@ def run_tests(targets, as_json=False):
                             doubtful.append(c)
                     elif rec.get('подія') == 'помилку перехоплено':
                         caught += 1
+                        caught_xi += rec.get('гліф') == 'ξ'
                     elif rec.get('подія') == 'печатка' and rec.get('агент') == 'головний':
                         caps = rec.get('дозволи') or {}
                     elif rec.get('подія') == 'модуль':    # які модулі тест узяв (суд 10, Новачок: не було видно)
@@ -9751,11 +9780,11 @@ def run_tests(targets, as_json=False):
             os.rmdir(tmpd)
         first = (err.strip().splitlines() or [''])[0]
         why = (f'код {code}: {first}' if code != 0 else
-               f'перевірку НЕ пройдено {failed} раз(и), хоча помилку перехоплено (☂)' if failed else
+               f'перевірку НЕ пройдено {failed} раз(и), хоча помилку перехоплено ({"ξ" if caught and caught_xi == caught else "☂"})' if failed else
                'жодної перевірки 🜍 не виконано' if not checks else
                f'перевірка на сумнівній умові (впевненість {min(doubtful)})' if doubtful else '')
         results.append({'файл': safe(f), 'код': code, 'пройшов': not why, 'перевірок': checks, 'не_пройдено': failed,
-                        'сумнівних': len(doubtful), 'перехоплено_помилок': caught, 'модулі': tmods,
+                        'сумнівних': len(doubtful), 'перехоплено_помилок': caught, **({'перехоплено_ξ': caught_xi} if caught_xi else {}), 'модулі': tmods,
                         'дозволи': {safe(k): [safe(x) for x in v] for k, v in caps.items()},
                         'помилка': safe(why)})
     ok = sum(r['пройшов'] for r in results)
