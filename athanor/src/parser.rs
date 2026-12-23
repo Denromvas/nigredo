@@ -560,6 +560,9 @@ impl Parser {
 
     fn param(&mut self) -> Result<Param, Back> {
         self.cont_nl()?;
+        if matches!(self.peek(), Tok::Open('『')) {
+            return back("розбір 『…』 — еталон"); // 1.7: розбір словника 『a b』 — виконує еталон
+        }
         if matches!(self.peek(), Tok::Open('【')) {
             let ppos = self.next().pos;
             let mut names = Vec::new();
@@ -642,6 +645,7 @@ impl Parser {
 
     fn glyph(&mut self, g: char, pos: Pos) -> Result<Node, Back> {
         match g {
+            'ξ' => back("ξ — еталон"), // 1.7: помилка як значення — виконує еталон
             '🜂' => {
                 if !self.cap_stack.is_empty() {
                     return back("друга печатка");

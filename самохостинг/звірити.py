@@ -121,7 +121,7 @@ def canon(n):
     if k == 'bind':
         return [k, line, col, n[2], canon(n[3])]
     if k == 'lam':
-        return [k, line, col, [p if isinstance(p, str) else ['pat', p[1][0], p[1][1], p[2]] for p in n[2]], canon(n[3]), n[4]]
+        return [k, line, col, [p if isinstance(p, str) else [p[0], p[1][0], p[1][1], p[2]] for p in n[2]], canon(n[3]), n[4]]
     if k == 'seal':
         return [k, line, col, n[2], {t: list(v) for t, v in n[3].items()}]
     if k == 'deleg':

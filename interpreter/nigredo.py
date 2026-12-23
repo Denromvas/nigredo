@@ -21,7 +21,7 @@ import decimal
 import math
 from decimal import ROUND_HALF_UP, Decimal
 
-VERSION = '1.6'
+VERSION = '1.7'
 MAX_DEPTH = 20_000        # найбільше вкладених викликів (1.3; пропозиція «глибина»): стек виконавців розрахований на MAX_WORK, а
 MAX_DEPTH_OLD = 2000      # 2000 викликів 1.0–1.2 зупиняли рекурсивний розбір програми з вкладеністю MAX_NEST; повтор сліду
 #                           без «ліміти.виклики» рахує межею 2000, як тоді
@@ -70,6 +70,7 @@ class NgrError(Exception):
         super().__init__(msg)
         self.msg, self.pos, self.c, self.where, self.file, self.said = msg, pos, c, False, None, False
         self.via = None    # адреса модуля з мережі, з виклику якого вийшла помилка (для ☂ програми; огляд 10в)
+        self.value, self.loop, self.bare = None, None, msg   # 1.7, ξ: значення ☠, 【гліф №】 циклу, текст без префікса
 
     def __str__(self):
         # file: None — ще не відомо, '' — код програми (λ програми, викликана з модуля, — місце в програмі, суд 10)
@@ -116,7 +117,7 @@ class Fatal(NgrError):
 GLYPHS = {
     # звʼязування й функції
     '←': (None, '← імʼя вираз', 'назвати значення (назавжди: перепризначити не можна)', '{name} ← {0}', 'імена'),
-    'λ': (None, 'λ x тіло', 'функція одного аргументу; λ【k v】 — розібрати список-пару (рівно стільки елементів)',
+    'λ': (None, 'λ x тіло', 'функція одного аргументу; λ【k v】 — розібрати список-пару (рівно стільки елементів); λ『a b』 — взяти з словника значення ключів 「a」 「b」 (1.7)',
           'функція ({p}) ↦ {0}', 'імена'),
     'Λ': (None, 'Λ a b тіло', 'функція двох аргументів', 'функція ({p}) ↦ {0}', 'імена'),
     '⊃': (None, '⊃ 「модуль.ngr」 【「імʼя」 …】', 'взяти названі значення з модуля (лише на початку інструкції верхнього '
@@ -157,6 +158,10 @@ GLYPHS = {
     '☂': (2, '☂ вираз λe обробник', 'обчислити вираз; якщо помилка — обробник(текст помилки)',
           'спробувати {0}; при помилці — {1}', 'керування'),
     '☠': (1, '☠ повідомлення', 'зупинитися з помилкою', 'ПОМИЛКА {0}', 'керування'),
+    'ξ': (1, 'ξ вираз', 'помилка як значення (1.7): обчислити вираз і дати словник — 『「гаразд」 ● 「значення」 v』, а якщо '
+          'помилка — 『「гаразд」 ○ 「повідомлення」 текст без префікса циклу 「текст」 те, що бачить ☂ 「значення」 значення ☠ '
+          '(помилка мови — ∅) 「цикл」 【гліф індекс】 чи ∅ 「місце」 【рядок стовпець】 чи ∅』; ліміти, як і ☂, не ловить',
+          'спробувати {0} і дати результат значенням', 'керування'),
     # рядки, списки, словники
     '…': (2, '… a b', 'ряд цілих від a до b включно', 'ряд {0}…{1}', 'дані'),
     'ρ': (1, 'ρ x', 'довжина рядка, списку чи словника', 'довжина({0})', 'дані'),
@@ -890,7 +895,7 @@ def glyph_twin_table():
     return t
 
 
-GLYPHS_1X = 'ζωψ'     # гліфи, додані після 1.0 (§9, «Нові гліфи в 1.x»): 1.4 — ζ ω ψ
+GLYPHS_1X = 'ζωψξ'    # гліфи, додані після 1.0 (§9, «Нові гліфи в 1.x»): 1.4 — ζ ω ψ, 1.7 — ξ
 
 
 def glyphs_1x_clash(glyphs=GLYPHS_1X):
@@ -1347,7 +1352,8 @@ def param_names(params):
 
 
 def param_text(params):
-    return ', '.join(f'【{", ".join(p[2])}】' if isinstance(p, tuple) else p for p in params)
+    return ', '.join((f'『{", ".join(p[2])}』' if p[0] == 'dpat' else f'【{", ".join(p[2])}】') if isinstance(p, tuple) else p
+                     for p in params)
 
 
 # ------------------------------------------------------------------ модулі з git за хешем (spec/пропозиції/модулі_git.md)
@@ -1856,9 +1862,19 @@ class Parser:
         return val, pos
 
     def param(self, what):
-        """Параметр λ/Λ: імʼя або розбір списку 【a b …】 (рівно стільки елементів)."""
+        """Параметр λ/Λ: імʼя, розбір списку 【a b …】 (рівно стільки елементів) чи (1.7) розбір словника 『a b …』 —
+        значення за ключами «a», «b» (інші ключі можна)."""
         self.cont_nl()
         nxt = self.peek()
+        if nxt[0] == 'open' and nxt[1] == '『':
+            _, _, ppos = self.next()
+            names = []
+            while not (self.peek()[0] == 'close' and self.peek()[1] == '』'):
+                names.append(self.name_tok(what)[0])
+            self.next()
+            if not names:
+                raise StaticError(f'{what}『…』: розбір словника — щонайменше одне імʼя', ppos)
+            return ('dpat', ppos, names)
         if nxt[0] == 'open' and nxt[1] == '【':
             _, _, ppos = self.next()
             names = []
@@ -2188,7 +2204,7 @@ INT_FAST = {'＋': lambda x, y: x + y, '－': lambda x, y: x - y, '×': lambda x
             '‹': lambda x, y: x < y, '›': lambda x, y: x > y, '≤': lambda x, y: x <= y, '≥': lambda x, y: x >= y,
             '＝': lambda x, y: x == y, '≠': lambda x, y: x != y}
 NEED_FAST = {'рядок': str, 'список': list, 'словник': dict}
-LAZY_GLYPHS = set('¿∧∨☂‖∀μφ⇅⊞∫№Σ↻')   # гліфи, що самі вирішують, які аргументи й коли обчислювати
+LAZY_GLYPHS = set('¿∧∨☂ξ‖∀μφ⇅⊞∫№Σ↻')   # гліфи, що самі вирішують, які аргументи й коли обчислювати
 OWN_CONF = set('≈±⚗►▶🜃🜍🜄§⌂ρκτ')     # гліфи, що самі встановлюють впевненість результату
 NEVER_FAILS = set('στ±＝≠¬∧∨ρ⇣⇡ζ⊢↺∋»κ✎⊳✂＋－×‹›≤≥Δ⌂🜄🜃')     # падіння цих не залежить від значень аргументів
 PURE_GLYPHS = set('＋－×÷‰⌊≅⌗＝≠‹›≤≥∧∨¬¿ρ§✂⁀στνδΔ∋⇄⊢⇣⇡ζωψ⊏⊳⌕≋↺↑κ✎…±⌂')
@@ -2236,13 +2252,13 @@ TYPE_REQ = {
     '↺': [(_S,), (_L,)], '✎': [(_D, _S, _A)], '⚗': [(_L, _N)], '≈': [(_A, _N)],
     '∀': [(_L, _F), (_S, _F)], 'μ': [(_L, _F), (_S, _F)], 'φ': [(_L, _F), (_S, _F)], '⇅': [(_L, _F), (_S, _F)],
     '⊞': [(_L, _F), (_S, _F)], '∫': [(_L, _F), (_S, _F)], '‖': [(_L, _F), (_S, _F)], '№': [(_L, _F), (_S, _F)], 'Σ': [(_L, _A, _F), (_S, _A, _F)],
-    '↻': [(_A, _F, _F)], '☂': [(_A, _F)], '🜍': [(_A, _F)], '►': [(_F, _A)], '▶': [(_F, _A, _A)],
+    '↻': [(_A, _F, _F)], '☂': [(_A, _F)], 'ξ': [(_A,)], '🜍': [(_A, _F)], '►': [(_F, _A)], '▶': [(_F, _A, _A)],
 }
 TYPE_RES = {'∫': _N, '－': _N, '×': _N, '÷': _N, '‰': _N, '⌊': _N, '≅': _N, 'ρ': _N, 'ν': _N, '±': _N, '⊳': _N,
             '＝': _B, '≠': _B, '‹': _B, '›': _B, '≤': _B, '≥': _B, '∧': _B, '∨': _B, '¬': _B, '∋': _B,
             'σ': _S, 'τ': _S, '⌗': _S, '⁀': _S, '⇄': _S, '⊢': _S, '⇣': _S, '⇡': _S, '≋': _S, 'Δ': _S, 'ζ': _S, 'ψ': _S,
             '▦': _L, 'ε': _L, '↘': _L, '‖': _L, '✂': _L, 'μ': _L, 'φ': _L, '⇅': _L, '↑': _L, '⌕': _L, 'κ': _L, '…': _L, '⚗': _L, '⌂': _L,
-            '⊞': _D, '№': _D, '✎': _D, '∀': 'none', '»': 'none', '🜄': 'none',
+            '⊞': _D, '№': _D, '✎': _D, 'ξ': _D, '∀': 'none', '»': 'none', '🜄': 'none',
             '☠': _A}   # ☠ не повертає: підходить будь-куди (суд 12)
 TOOL_TYPES = {'оракул': ((_A,), _B), 'жереб': ((_N,), _N), 'час': ((), _S), 'файл.читати': ((_S,), _S),
               'файл.писати': ((_S, _S), 'none'), 'файл.список': ((_S,), _L), 'мережа.взяти': ((_S,), _S),
@@ -7231,6 +7247,7 @@ class Interp:
                 out.append(self.fresh_copy(r, j.c, '‖', pos) if j.c < r.c else r)   # копія: облік 1.2 — повна ціна (суд 15)
             except NgrError as e:
                 if not e.where:
+                    e.bare, e.loop = e.msg, ('‖', i)
                     e.msg, e.where = f'‖, елемент №{i + 1} (§ {i}): {e.msg}', True   # «№5» — пʼятий, індекс — з 0 (суд 8б)
                 first = first or e                           # решта дій уже відбулася — у слід усе, потім помилка
         if first:
@@ -7441,7 +7458,17 @@ class Interp:
         try:
             env = {}
             for p, a in zip(f.params, args):
-                if isinstance(p, tuple):       # розбір 【a b】: список рівно такої довжини
+                if isinstance(p, tuple) and p[0] == 'dpat':   # 1.7: розбір 『a b』 — словник із такими ключами
+                    if not isinstance(a.v, dict):
+                        raise NgrError(f'розбір 『{" ".join(p[2])}』: очікувався словник, а не {kind(a)} {brief(a, 40)}',
+                                       pos, min(a.c, a.s))
+                    lack = [nm for nm in p[2] if nm not in a.v]
+                    if lack:
+                        raise NgrError(f'розбір 『{" ".join(p[2])}』: у словнику немає ключа «{lack[0]}»', pos, min(a.c, a.s))
+                    env.update((nm, self.fresh_copy(a.v[nm], a.s, '►', pos) if a.s < a.v[nm].c else a.v[nm]) for nm in p[2])
+                    if min(a.c, a.s) < 1:
+                        self.halt_risk(min(a.c, a.s), ('op', pos, '☠', []))
+                elif isinstance(p, tuple):     # розбір 【a b】: список рівно такої довжини
                     if not isinstance(a.v, list) or len(a.v) != len(p[2]):
                         raise NgrError(f'розбір 【{" ".join(p[2])}】: очікувався список із {len(p[2])} елементів, а не '
                                        f'{kind(a)} {brief(a, 40)}', pos, min(a.c, a.s))
@@ -7865,6 +7892,30 @@ class Interp:
             finally:
                 self.pc = saved
             return self.copied(capc(res, tc), g, pos) if tc < res.c else res
+        if g == 'ξ':                              # 1.7: помилка як значення — як ☂, але без обробника
+            self.try_stack.append([self.cpc, 1.0])
+            try:
+                res = E(0)
+                tc = self.try_pop()
+                self.taint_effects((argn[0],), tc)
+                out = V({'гаразд': V(True), 'значення': res})
+                return self.copied(capc(out, tc), g, pos) if tc < 1 else out
+            except Fatal:
+                raise
+            except NgrError as caught:
+                e = caught
+            tc = min(self.try_pop(), e.c)
+            self.taint_effects((argn[0],), tc)
+            src_mod = self.pure or e.via or (e.file if e.file and '#sha256=' in e.file else None)
+            self.trace('помилку перехоплено', агент=self.agent, помилка=e.msg, впевненість=tc,
+                       **({'модуль': src_mod, 'текст_від': text_source(e, env)} if src_mod else {}))
+            where = e.pos if (e.pos and not e.file) else None   # місце — у тексті програми; у модулі — не цієї програми
+            out = V({'гаразд': V(False), 'повідомлення': V(e.bare if e.loop else e.msg), 'текст': V(e.msg),
+                     'значення': e.value if e.value is not None else V(None),
+                     'цикл': V([V(e.loop[0]), V(e.loop[1])]) if e.loop else V(None),
+                     'місце': V([V(where[0]), V(where[1])]) if where else V(None)})
+            del e
+            return self.copied(capc(out, tc), g, pos) if tc < 1 else out
         if g == '‖':
             lst = E(0)
             self.taint(lst.c)
@@ -7997,6 +8048,7 @@ class Interp:
             raise
         except NgrError as e:
             if not e.where:
+                e.bare, e.loop = e.msg, (g, i)
                 e.msg, e.where = f'{g}, елемент №{i + 1} (§ {i}): {e.msg}', True   # «№5» — пʼятий, індекс — з 0 (суд 8б)
             raise
 
@@ -8091,6 +8143,7 @@ class Interp:
                 raise Fatal(f'☠: значення завелике (логічний розмір {len(text) + 1} > --розмір {self.max_size})', pos)
             e = NgrError(text, pos)
             e.said = True
+            e.value = a[0]                            # 1.7: ξ віддає саме значення, а не лише його показ
             raise e
         if g == '…':
             x, y = n(0), n(1)

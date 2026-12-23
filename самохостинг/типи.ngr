@@ -17,11 +17,11 @@
   「↺」 【【「str」】 【「list」】】 「✎」 【【「dict」 「str」 「any」】】 「⚗」 【【「list」 「num」】】 「≈」 【【「any」 「num」】】 「∀」 【【「list」 「fn」】 【「str」 「fn」】】
   「μ」 【【「list」 「fn」】 【「str」 「fn」】】 「φ」 【【「list」 「fn」】 【「str」 「fn」】】 「⇅」 【【「list」 「fn」】 【「str」 「fn」】】 「⊞」 【【「list」 「fn」】 【「str」 「fn」】】
   「∫」 【【「list」 「fn」】 【「str」 「fn」】】 「‖」 【【「list」 「fn」】 【「str」 「fn」】】 「№」 【【「list」 「fn」】 【「str」 「fn」】】 「Σ」 【【「list」 「any」 「fn」】 【「str」 「any」 「fn」】】
-  「↻」 【【「any」 「fn」 「fn」】】 「☂」 【【「any」 「fn」】】 「🜍」 【【「any」 「fn」】】 「►」 【【「fn」 「any」】】 「▶」 【【「fn」 「any」 「any」】】』
+  「↻」 【【「any」 「fn」 「fn」】】 「☂」 【【「any」 「fn」】】 「ξ」 【【「any」】】 「🜍」 【【「any」 「fn」】】 「►」 【【「fn」 「any」】】 「▶」 【【「fn」 「any」 「any」】】』
 ← РЕЗУЛЬТАТИ 『「∫」 「num」 「－」 「num」 「×」 「num」 「÷」 「num」 「‰」 「num」 「⌊」 「num」 「≅」 「num」 「ρ」 「num」 「ν」 「num」 「±」 「num」 「⊳」 「num」 「＝」 「bool」 「≠」 「bool」
   「‹」 「bool」 「›」 「bool」 「≤」 「bool」 「≥」 「bool」 「∧」 「bool」 「∨」 「bool」 「¬」 「bool」 「∋」 「bool」 「σ」 「str」 「τ」 「str」 「⌗」 「str」 「⁀」 「str」 「⇄」 「str」
   「⊢」 「str」 「⇣」 「str」 「⇡」 「str」 「ζ」 「str」 「ψ」 「str」 「≋」 「str」 「Δ」 「str」 「▦」 「list」 「ε」 「list」 「↘」 「list」 「‖」 「list」 「✂」 「list」 「μ」 「list」 「φ」 「list」 「⇅」 「list」
-  「↑」 「list」 「⌕」 「list」 「κ」 「list」 「…」 「list」 「⚗」 「list」 「⌂」 「list」 「⊞」 「dict」 「№」 「dict」 「✎」 「dict」 「∀」 「none」 「»」 「none」 「🜄」 「none」 「☠」 「any」』
+  「↑」 「list」 「⌕」 「list」 「κ」 「list」 「…」 「list」 「⚗」 「list」 「⌂」 「list」 「⊞」 「dict」 「ξ」 「dict」 「№」 「dict」 「✎」 「dict」 「∀」 「none」 「»」 「none」 「🜄」 「none」 「☠」 「any」』
 ← ТИПИ_ІНСТРУМЕНТІВ 『「оракул」 【【「any」】 「bool」】 「жереб」 【【「num」】 「num」】 「час」 【【】 「str」】 「файл.читати」 【【「str」】 「str」】
   「файл.писати」 【【「str」 「str」】 「none」】 「файл.список」 【【「str」】 「list:str」】 「мережа.взяти」 【【「str」】 「str」】 「мережа.послати」 【【「str」 「any」】 「str」】
   「бд.читати」 【【「str」 「str」 「list」】 「list」】 「бд.писати」 【【「str」 「str」 「list」】 「num」】 「процес」 【【「list」】 「str」】 「агент」 【【「str」 「str」】 「str」】
