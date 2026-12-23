@@ -3986,6 +3986,8 @@ def t_input(it, pos, prompt):
     # суд 18: підказка — один рядок під незмінним початком «ввід › »: переносом чи \r програма не намалює чужий запит
     # (наприклад, sudo) і не зітре попереднього рядка
     shown = visible(prompt.v).replace('\n', '↵').replace('\r', '⟨U+000D⟩').replace('\t', '⟨U+0009⟩')
+    import re as _re                        # суд 18, раунд 3: рядом пробілів перенести чужий запит на початок рядка — ні
+    shown = _re.sub(r' {9,}', lambda m: ('' if m.start() == 0 else ' ') + f'⟨{len(m.group())} пробілів⟩ ', shown)
     if len(shown) > PROMPT_MAX:             # суд 18, раунд 2: тисячею пробілів «ввід › » виштовхнуло б за верх екрана
         shown = shown[:PROMPT_MAX] + f'… (ще {len(shown) - PROMPT_MAX} символів)'
     print(f'ввід › {shown}', end='', file=sys.stderr, flush=True)
@@ -4018,6 +4020,8 @@ def t_input(it, pos, prompt):
         raw = raw[:-1]
         if raw.endswith(b'\r'):
             raw = raw[:-1]
+    if b'\n' in raw:                        # суд 18, раунд 3: у сирому режимі вставка кількох рядків — одне читання
+        raise NgrError('ввід: набрано кілька рядків за раз (термінал не в звичайному режимі) — по одному рядку', pos)
     if over or len(raw) > 4 * limit:
         raise NgrError(f'ввід: набрано понад {limit} символів (--розмір)', pos)
     try:
@@ -5742,6 +5746,7 @@ def t_python(it, pos, fn, args):
     finally:
         for t in ts:
             t.join(5)
+        LIVE_GROUPS.discard(pr.pid)     # суд 18, раунд 3: процес моста зібрано — його pid уже не наш (Ctrl-C вбив би чужу групу)
     out, err = bytes(bufs[0]), bytes(bufs[1])
     tried = []                          # спроби поза обчисленням (стеження) — «заборонено», навіть якщо функція їх
     for line in err.split(b'\n') + marks:      # перехопила й повернула щось (linecache.getlines — тоді [])

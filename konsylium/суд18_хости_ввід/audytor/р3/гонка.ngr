@@ -1,0 +1,3 @@
+🜂 「Ctrl-C і процес у циклі під ☂」 【「процес:python3」】
+» 「запускаю процеси в циклі」
+∀ …1 200 λn ☂ 🜔процес 【「python3」 「-c」 「import time,os; time.sleep(4); open('/home/claude/суд18/суд/audytor/р3/сироти/%d.txt' % os.getpid(),'w').write('жив після Ctrl-C')」】 λe e

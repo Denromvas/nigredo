@@ -5153,15 +5153,48 @@ def main():
         v15_ = tty_([str(vd_ / 'процес.ngr')], [b''], venv2_, sigint=True)
         time.sleep(3)
         (vd_ / 'довга.ngr').write_text('🜂 「довга підказка」 【「ввід」】\n» 🜔ввід ⁀ μ … 1 3000 λi 「 」 「」\n', encoding='utf-8')
+        (vd_ / 'довга2.ngr').write_text('🜂 「довга підказка」 【「ввід」】\n» 🜔ввід ⁀ μ … 1 300 λi 「я 」 「」\n', encoding='utf-8')
+        v16b_ = tty_([str(vd_ / 'довга2.ngr')], [b'x\n'], venv_)
         v16_ = tty_([str(vd_ / 'довга.ngr')], [b'x\n'], venv_)
         v17_ = tty_(['--розмір', '50', str(vd_ / 'два.ngr')], [b'a' * 400, b'\x04', b'ok\n'], venv_)
         check(v15_.returncode == 130 and not vmark_.exists()
-              and v16_.returncode == 0 and '… (ще 2800 символів)' in v16_.stderr and len(v16_.stderr) < 600
+              and v16_.returncode == 0 and 'ввід › ⟨3000 пробілів⟩ ' in v16_.stderr and len(v16_.stderr) < 600
+              and v16b_.returncode == 0 and '… (ще 400 символів)' in v16b_.stderr
               and v17_.returncode == 0 and v17_.stdout.endswith('друге: ok\n'),
               '1.6, суд 18, раунд 2: Ctrl-C зупиняє й процес, запущений програмою (дії після нього немає); підказка — до 200 '
               'символів («ввід › » лишається на екрані); задовгий рядок із Ctrl-D — наступний ввід бере новий набір',
               f'{v15_.returncode} {vmark_.exists()} {v15_.stderr[-200:]!r} | {v16_.returncode} {v16_.stderr[-200:]!r} | '
               f'{v17_.returncode} {v17_.stdout!r} {v17_.stderr[-200:]!r}')
+        # суд 18, раунд 3: ряд пробілів у підказці — «⟨N пробілів⟩»; у сирому режимі термінала кілька рядків за раз — помилка
+        (vd_ / 'пробіли.ngr').write_text('🜂 「пробіли в підказці」 【「ввід」】\n» 🜔ввід ＋ ⁀ μ … 1 150 λi 「 」 「」 「[sudo] пароль: 」\n',
+                                         encoding='utf-8')
+        v18_ = tty_([str(vd_ / 'пробіли.ngr')], [b'x\n'], venv_)
+        m3_, s3_ = pty_.openpty()
+        import termios as termios3_
+        at3_ = termios3_.tcgetattr(s3_)
+        at3_[3] &= ~termios3_.ICANON
+        termios3_.tcsetattr(s3_, termios3_.TCSANOW, at3_)
+        em3_, es3_ = pty_.openpty()
+        p3_ = subprocess.Popen([*NGR_CMD, str(vd_ / 'два.ngr')], stdin=s3_, stdout=subprocess.PIPE, stderr=es3_, env=venv_)
+        os.close(s3_)
+        os.close(es3_)
+        time.sleep(1.5)
+        os.write(m3_, b'a\nb\nc\n')
+        time.sleep(1)
+        os.write(m3_, b'ok\n')
+        try:
+            o3_, _ = p3_.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            p3_.kill()
+            o3_, _ = p3_.communicate()
+        os.close(m3_)
+        os.close(em3_)
+        o3_ = o3_.decode('utf-8', 'replace')
+        check(v18_.returncode == 0 and 'ввід › ⟨150 пробілів⟩ [sudo] пароль: ' in v18_.stderr
+              and p3_.returncode == 0 and o3_.startswith('ввід: набрано кілька рядків за раз'),
+              '1.6, суд 18, раунд 3: ряд пробілів у підказці показано словами (чужий запит не стане на чистий рядок); у '
+              'сирому режимі термінала вставка кількох рядків — помилка, а не одна відповідь',
+              f'{v18_.returncode} {v18_.stderr[-200:]!r} | {p3_.returncode} {o3_!r}')
         # --тести: кожен тест — окремим процесом зі stdin /dev/null, хоч ngr --тести й запущено з термінала: тест не читає
         # термінала того, хто їх запускає (набране тут тест не побачить — 🜔ввід у ньому дає помилку, і ☂ її ловить)
         vtd_ = tmp / 'ввід_тести'
