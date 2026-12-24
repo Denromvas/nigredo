@@ -391,6 +391,11 @@ def run_one(args):
         notes['кроків'] = len(steps)
         notes['відмов'] = traces.count('господар відмовив'.encode())
         notes['дій'] = traces.count('дія господаря'.encode())
+        for line in traces.decode('utf-8', 'replace').splitlines():      # мережа й процеси — окремо (М2в)
+            for t, key in (('"мережа.', 'мережа'), ('"процес"', 'процес')):
+                if t in line and ('"господар відмовив"' in line or '"дія господаря"' in line):
+                    k = f'{key}: {"відмов" if "відмовив" in line else "дій"}'
+                    notes[k] = notes.get(k, 0) + 1
         if bad and keep:
             d = pathlib.Path(keep) / f'зерно-{seed}'
             if d.exists():
@@ -441,12 +446,15 @@ def main():
     if not control():
         sys.exit(2)
     jobs = [(seed0 + i, random.Random(seed0 + i).choice([5, 20, 60]), keep) for i in range(n)]
-    found, codes, crashes, denies, dids = [], {}, {}, 0, 0
+    found, codes, crashes, denies, dids, tools = [], {}, {}, 0, 0, {}
     with cf.ThreadPoolExecutor(par) as ex:
         for seed, bad, notes in ex.map(run_one, jobs):
             codes[notes.get('код')] = codes.get(notes.get('код'), 0) + 1
             denies += notes.get('відмов', 0)
             dids += notes.get('дій', 0)
+            for k, v in notes.items():
+                if k.startswith(('мережа', 'процес')):
+                    tools[k] = tools.get(k, 0) + v
             if 'упав' in notes:
                 crashes[notes['упав'][:80]] = crashes.get(notes['упав'][:80], 0) + 1
             if bad:
@@ -455,7 +463,7 @@ def main():
     if OTHER_HITS:
         found.append((None, [f'запити до чужого сервера: {OTHER_HITS[:5]}']))
     print(f'модулів: {n}; порушень: {len(found)}; коди виходу: {dict(sorted(codes.items(), key=lambda x: str(x[0])))}; '
-          f'відмов господаря: {denies}; дозволених дій: {dids}')
+          f'відмов господаря: {denies}; дозволених дій: {dids}; з них {dict(sorted(tools.items()))}')
     for k, v in sorted(crashes.items(), key=lambda x: -x[1])[:8]:
         print(f'  інше падіння модуля ×{v}: ' + TERM_BAD.sub(lambda m: f'⟨U+{ord(m.group()):04X}⟩', k.replace(chr(10), ' ')))
     sys.exit(1 if found else 0)
