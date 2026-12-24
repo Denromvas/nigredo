@@ -540,9 +540,15 @@ function dbCall(op, a, b, p, l) {
 }
 const hasClock = wanted.some((w) => w.tool === 'час');
 let isolated = false;
+// Вивід у термінал власника: чесне ядро вже показує невидиме як ⟨U+XXXX⟩ (visible), тож тут це нічого не змінює; зіпсоване ж
+// без цього писало б у термінал керівні послідовності (ESC, \r, C1, напрям тексту), яких мова не дозволяє (перебір, 2026-12-24).
+// Лише те, що в Unicode не змінюється між версіями: Cc (крім \n і \t) і керівні знаки напряму. Неповний UTF-8 між викликами — у декодері.
+const TERM_BAD = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const termSafe = (t) => t.replace(TERM_BAD, (c) => `⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`);
+const outDec = new TextDecoder('utf-8');
 const imports = { ngr: {
-  out: (p, l) => { writeAll(1, bytes(p, l)); },
-  err: (p, l) => { writeAll(2, Buffer.from(text(p, l) + '\n')); },
+  out: (p, l) => { writeAll(1, Buffer.from(termSafe(outDec.decode(bytes(p, l), { stream: true })))); },
+  err: (p, l) => { writeAll(2, Buffer.from(termSafe(text(p, l)) + '\n')); },
   body: (p, l) => { pendingBody = text(p, l); },
   trace: (p, l) => {
     const line = text(p, l);
