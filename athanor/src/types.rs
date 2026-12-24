@@ -219,6 +219,14 @@ impl Ck {
                 self.errs += 1;
             }
         }
+        if g == '‖' {
+            // тіло — рівно один виклик інструмента без спільного стану; інакше помилка до запуску — її пише еталон
+            let ok = matches!(args.get(1).map(|a| &a.k), Some(K::Lam(l)) if l.params.len() == 1
+                && matches!(&l.body.k, K::Tool(name, _) if lang::PARALLEL_TOOLS.contains(name)));
+            if !ok {
+                self.errs += 1;
+            }
+        }
         if (g == '÷' || g == '‰') && args.len() == 2 {
             let zero = match &args[1].k {
                 K::Lit(Lit::Int(i)) => i.is_zero(),
@@ -267,7 +275,7 @@ impl Ck {
             '↑' | '⇅' | 'φ' if base(&actual[0]) == Ty::List => actual[0].clone(),
             '§' if matches!(base(&actual[0]), Ty::List | Ty::Str) => elem(&actual[0]),
             'φ' | '⇅' if actual[0] == Ty::Str => Ty::ListOf(Rc::new(Ty::Str)),
-            'μ' => list_of(body),
+            'μ' | '‖' => list_of(body),
             '✂' | 'κ' => Ty::ListOf(Rc::new(Ty::Str)),
             '…' => Ty::ListOf(Rc::new(Ty::Num)),
             '⌕' if lit_pat.is_some() => match pat_groups {

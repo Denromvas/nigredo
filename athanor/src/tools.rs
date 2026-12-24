@@ -13,6 +13,8 @@ pub fn supported(name: &str) -> bool {
     match name {
         "оракул" | "жереб" | "час" | "файл.читати" | "файл.писати" | "файл.список" => true,
         "бд.читати" | "бд.писати" => crate::sqlite::available(), // та сама libsqlite3, що в Python (dlopen)
+        #[cfg(feature = "albedo")]
+        "мережа.взяти" | "мережа.послати" | "процес" => true, // Альбедо: дію робить господар (hostact.rs)
         _ => false,
     }
 }
@@ -149,6 +151,12 @@ pub fn run(it: &mut Interp, name: &str, args: &[V], pos: Pos) -> R<V> {
             _ => ngr("жереб: потрібне ціле ≥ 1", pos),
         },
         "час" => Ok(V::str(iso_now())),
+        #[cfg(feature = "albedo")]
+        "мережа.взяти" => crate::hostact::http(it, "мережа.взяти", &args[0], None, pos),
+        #[cfg(feature = "albedo")]
+        "мережа.послати" => crate::hostact::http(it, "мережа.послати", &args[0], Some(&args[1]), pos),
+        #[cfg(feature = "albedo")]
+        "процес" => crate::hostact::process(it, &args[0], pos),
         "файл.читати" => {
             let real = it.path_ok(name, &args[0].v, pos, false)?;
             let p = path_text(&args[0]);

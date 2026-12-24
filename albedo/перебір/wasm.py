@@ -56,6 +56,8 @@ IMPORTS = [
     ('ngr', 'mono', [], [I64]),
     ('ngr', 'random', [I32, I32], []),
     ('ngr', 'db', [I32, I64, I64, I32, I32], [I64]),
+    ('ngr', 'net', [I32] * 7, [I64]),
+    ('ngr', 'proc', [I32] * 4, [I64]),
 ]
 F = {n: i for i, (_, n, _, _) in enumerate(IMPORTS)}
 NIMP = len(IMPORTS)

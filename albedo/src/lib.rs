@@ -6,6 +6,8 @@ mod ast;
 mod dec;
 #[path = "../../athanor/src/int.rs"]
 mod int;
+#[path = "../../athanor/src/hostact.rs"]
+mod hostact;
 #[path = "../../athanor/src/interp.rs"]
 mod interp;
 #[path = "../../athanor/src/json.rs"]
@@ -95,8 +97,8 @@ impl Write for Host {
     }
 }
 
-fn glyph_ok(g: char) -> bool {
-    !matches!(g, '‖')
+fn glyph_ok(_g: char) -> bool {
+    true
 }
 
 #[no_mangle]
@@ -192,6 +194,8 @@ pub extern "C" fn ngr_run(c: *const u8, cn: usize, p: *const u8, n: usize) -> i3
         db_unverified: None,
         os_mode: None,
         write_shut: false,
+        defer: None,
+        deferred: Vec::new(),
     };
     let head = vec![
         ("версія".to_string(), J::s(lang::VERSION)),

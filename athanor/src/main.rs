@@ -45,10 +45,9 @@ static GLOBAL: alloc::Fast = alloc::Fast::new();
 
 const SOURCE_SHA: &str = env!("ATHANOR_SOURCE_SHA");
 
-/// Гліфи, які Атанор виконує сам (решта — еталон: XML, регулярки, дати, CSV, схеми, паралельні виклики).
+/// Гліфи, які Атанор виконує сам (решта — еталон: XML без libexpat).
 fn glyph_ok(g: char) -> bool {
     match g {
-        '‖' => false,
         'χ' | '↘' => xml::available(), // та сама libexpat, що в Python (dlopen); без неї — еталон
         _ => true,
     }
@@ -470,6 +469,8 @@ fn execute(
         db_unverified: None,
         os_mode: Some(if o.dry { "усе" } else { "печатка" }), // замок ОС ставиться на печатці (фаза 6.1)
         write_shut: false,
+        defer: None,
+        deferred: Vec::new(),
     };
     let mut head = vec![
         ("версія".to_string(), J::s(lang::VERSION)),

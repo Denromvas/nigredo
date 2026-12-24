@@ -167,6 +167,8 @@ pub struct Interp {
     pub dry: Option<Vec<(u64, &'static str, Vec<J>, f64, bool, Option<String>)>>, // --сухо: придушені дії (№, назва, аргументи, впевненість, запит не скомпілювався, що без виконання не перевірено)
     pub db_unchecked: bool, // права без дії: запит SQLite не скомпілювався на нинішній базі (огляд 0.8.1в)
     pub db_unverified: Option<String>, // права без дії: годинник SQLite з даних — без виконання не перевірити (суд 12)
+    pub defer: Option<*const Node>, // тіло ‖, чий виклик інструмента відкладено (еталон: defer_node)
+    pub deferred: Vec<Job>,         // виклики, які ‖ зібрав, — виконуються після підготовки всіх
 }
 
 impl Interp {
@@ -801,6 +803,10 @@ impl Interp {
                     a.push(self.eval(x, env)?);
                 }
                 let job = self.tool_begin(name, a, pos)?;
+                if self.defer == Some(n as *const Node) {
+                    self.deferred.push(job); // ‖ збирає виклики, щоб виконати їх після підготовки всіх
+                    return Ok(V::none());
+                }
                 let outcome = self.tool_do(&job);
                 self.tool_end(job, outcome)
             }
@@ -1267,6 +1273,12 @@ impl Interp {
                     }
                 }
             }
+            '‖' => {
+                let lst = self.eval(&argn[0], env)?;
+                self.taint(lst.c);
+                let f = self.eval(&argn[1], env)?;
+                self.parallel(&lst, &f, pos, &argn[1])
+            }
             '∀' | 'μ' | 'φ' | '⇅' | '⊞' | '∫' | '№' => {
                 let (lst, range) = self.eval_list_arg(&argn[0], env)?;
                 self.taint(lst.c);
@@ -1642,6 +1654,10 @@ impl Interp {
                 pathx::inside(&c1, &base) || pathx::inside(&c2, &base)
             }
             ("імʼя", Some(Val::Str(s))) => &*s.s == scope,
+            #[cfg(feature = "albedo")]
+            ("хост", Some(Val::Str(s))) => crate::hostact::quota_host(scope, &s.s),
+            #[cfg(feature = "albedo")]
+            ("команда", Some(_)) => crate::hostact::quota_cmd(scope, &args[0]),
             _ => false,
         }
     }
@@ -1684,6 +1700,18 @@ impl Interp {
                     let a = args.to_vec();
                     crate::sqlite::rights(self, name, &a, pos, name == "бд.писати")?;
                 }
+                #[cfg(feature = "albedo")]
+                {
+                    // спершу права: поза ними — «заборонено», як і без квоти (суд 8б)
+                    let a0 = args[0].clone();
+                    if name.starts_with("мережа.") {
+                        self.denied = false;
+                        crate::hostact::url_ok(self, if name == "мережа.взяти" { "мережа.взяти" } else { "мережа.послати" }, &a0, pos)?;
+                    } else if name == "процес" {
+                        self.denied = false;
+                        crate::hostact::cmd_ok(self, &a0, pos)?;
+                    }
+                }
                 let q = format!("{}{}≤{}", name, if sc.is_empty() { String::new() } else { format!(":{}", sc) }, limit);
                 let agent = self.agent.clone();
                 let mut d = data!["агент" => J::Str(agent), "назва" => J::s(name), "аргументи" => J::Arr(targs.to_vec()),
@@ -1695,6 +1723,81 @@ impl Interp {
                 ngr(format!("{}: вичерпано квоту ({}: «{}»)", name, who, q), pos)
             }
         }
+    }
+
+    /// ‖ список λx 🜔інструмент …: аргументи — по черзі (друк, помилки, «виклик» — у порядку елементів), далі дії.
+    /// Дії тут — по черзі, а не разом: результати, слід і квоти ті самі, що в еталона (він пише записи потоків у
+    /// порядку елементів), різниться лише час. Помилка дії не зупиняє решти — у слід усе, потім перша помилка.
+    fn parallel(&mut self, lst: &V, f: &V, pos: Pos, fnode: &Node) -> R<V> {
+        let body: *const Node = match &f.v {
+            Val::Fn(func) if func.lam.params.len() == 1
+                && matches!(&func.lam.body.k, K::Tool(name, _) if lang::PARALLEL_TOOLS.contains(name)) => &func.lam.body as *const Node,
+            _ => return ngr("‖: тіло — рівно один виклик інструмента без спільного стану (λx 🜔взяти …)".to_string(), pos),
+        };
+        let items = self.seq(lst, '‖', pos)?;
+        let (saved, saved_defer) = (self.pc, self.defer);
+        let saved_jobs = std::mem::take(&mut self.deferred);
+        self.pc = saved.min(lst.s);
+        self.defer = Some(body);
+        let mut jobs: Vec<(Job, f64)> = Vec::with_capacity(items.len());
+        let mut failed = None;
+        for (i, x) in items.iter().enumerate() {
+            match self.each('‖', i, f, vec![x.clone()], pos) {
+                Ok(r) => match self.deferred.pop() {
+                    Some(j) => jobs.push((j, r.c)),
+                    None => {
+                        failed = Some(ngr::<V>("‖: тіло — рівно один виклик інструмента без спільного стану (λx 🜔взяти …)".to_string(), pos).unwrap_err());
+                        break;
+                    }
+                },
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        self.pc = saved;
+        self.defer = saved_defer;
+        self.deferred = saved_jobs;
+        if let Some(e) = failed {
+            if !e.fatal {
+                // аргументи наступного елемента впали — уже підготовлені дії не виконуються, квоту не списано
+                for (j, _) in &jobs {
+                    let q = j.quota.clone();
+                    self.quota_refund(&q);
+                    self.rec(
+                        "скасовано",
+                        data!["агент" => J::Str(j.agent.clone()), "назва" => J::s(j.name), "аргументи" => J::Arr(j.targs.clone()),
+                              "причина" => J::s("‖: помилка в аргументах іншого елемента — дію не виконано, квоту не списано")],
+                    )?;
+                }
+            }
+            return Err(e);
+        }
+        let mut out = Vec::with_capacity(jobs.len());
+        let mut first: Option<Box<E>> = None;
+        for (i, (j, jc)) in jobs.into_iter().enumerate() {
+            let outcome = self.tool_do(&j);
+            match self.tool_end(j, outcome) {
+                Ok(r) => out.push(if jc < r.c { self.fresh_copy(&r, jc, '‖', pos)? } else { r }),
+                Err(e) if e.fatal => return Err(e),
+                Err(mut e) => {
+                    if !e.wh {
+                        e.msg = format!("‖, елемент №{} (§ {}): {}", i + 1, i, e.msg);
+                        e.wh = true;
+                    }
+                    if first.is_none() {
+                        first = Some(e);
+                    }
+                }
+            }
+        }
+        if let Some(e) = first {
+            return Err(e);
+        }
+        self.fn_effects(fnode, lst.s);
+        self.halt_risk(lst.s, &[fnode], true);
+        Ok(mk(out, lst.s))
     }
 
     fn quota_refund(&mut self, hits: &[(String, String, String)]) {

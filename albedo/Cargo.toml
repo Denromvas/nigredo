@@ -9,6 +9,10 @@ license = "MIT"
 crate-type = ["cdylib"]
 path = "src/lib.rs"
 
+[features]
+default = ["albedo"]
+albedo = []   # мережа й процеси через господаря (athanor/src/hostact.rs); нативний Атанор їх не має
+
 [dependencies]
 
 [profile.release]

@@ -3,8 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Worker, isMainThread, workerData } from 'node:worker_threads';
+import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
+import { splitUrl, urlAllowed, resolveCmd, cmdAllowed, request, runProcess } from './дії.mjs';
 
 // Два потоки: модуль — у своєму, цей лише стежить за строком: модуль, що крутиться вічно, себе не зупинить, а кроки рахує він сам.
 const W = isMainThread ? null : workerData;
@@ -143,7 +144,7 @@ try { wasmBytes = fs.readFileSync(wasmPath); mod = new WebAssembly.Module(wasmBy
 catch (e) { fail(2, `✗ ${String(e.message ?? e).slice(0, 200)}`); }
 if (showImports) { for (const i of WebAssembly.Module.imports(mod)) console.log(`${i.module}.${i.name}`); process.exit(0); }
 // памʼять дає господар і стелю ставить він: модуль зі своєю памʼяттю не запускається
-const KNOWN = new Set(['env.memory', 'ngr.out', 'ngr.err', 'ngr.body', 'ngr.trace', 'ngr.store', 'ngr.fs', 'ngr.fs_take', 'ngr.now', 'ngr.mono', 'ngr.random', 'ngr.db']);
+const KNOWN = new Set(['env.memory', 'ngr.out', 'ngr.err', 'ngr.body', 'ngr.trace', 'ngr.store', 'ngr.fs', 'ngr.fs_take', 'ngr.now', 'ngr.mono', 'ngr.random', 'ngr.db', 'ngr.net', 'ngr.proc']);
 const strange = WebAssembly.Module.imports(mod).filter((i) => !KNOWN.has(`${i.module}.${i.name}`));
 if (strange.length) fail(4, `✗ модуль просить невідоме: ${strange.map((i) => `${i.module}.${i.name}`).join(', ')}`);
 if (WebAssembly.Module.exports(mod).some((e) => e.kind === 'memory') || !WebAssembly.Module.imports(mod).some((i) => i.kind === 'memory')) fail(4, '✗ модуль має власну памʼять: її дає лише господар');
@@ -538,6 +539,52 @@ function dbCall(op, a, b, p, l) {
     return -38n;
   } catch (e) { return op === DB_ACCESS ? 0n : BigInt(errnoOf(e)); }
 }
+// ---- мережа й процеси (М2в): права — тут, у потоці модуля, і записи господаря теж тут (у порядку сліду); саму дію
+// робить головний потік (дії.mjs), а модуль чекає. Обмеження — ті, що в печатці (власник дав їх точно, lacks), звужені тими,
+// що назвав модуль для свого агента: ширше за печатку модуль не попросить, хоч би що надіслав.
+const VERSION = '1.7';                    // лише для User-Agent, як в еталона
+const netScopes = (tool) => wanted.filter((w) => w.tool === tool && w.scope).map((w) => w.scope);
+const narrowed = (tool, p, l) => { const core = new Set(text(p, l).split('\0')); return netScopes(tool).filter((s) => core.has(s)); };
+const counted = new Map();
+function countOk(tool, covers) {          // квоти печатки й власника на той самий інструмент: кожне правило, що покриває виклик
+  const rules = new Map();
+  for (const x of [...wanted, ...granted]) if (x.tool === tool && x.quota !== null && (!x.scope || covers(x.scope))) rules.set(x.scope, Math.min(rules.get(x.scope) ?? Infinity, x.quota));
+  for (const [s, q] of rules) if ((counted.get(`${tool}:${s}`) ?? 0) >= q) return false;
+  for (const s of rules.keys()) counted.set(`${tool}:${s}`, (counted.get(`${tool}:${s}`) ?? 0) + 1);
+  return true;
+}
+const kindReply = (k, d) => reply(Buffer.concat([Buffer.from([k]), d]));
+const refuse = (tool, what, why) => { deny(tool, what, why); return kindReply(1, Buffer.from(why)); };
+let bridge = null;                        // потік модуля: [керування, дані] від головного потоку
+function ask(msg) {
+  const [ctrl, data] = bridge;
+  parentPort.postMessage(msg);
+  Atomics.wait(ctrl, 0, 0);
+  const k = ctrl[2], n = ctrl[1];
+  Atomics.store(ctrl, 0, 0);
+  return [k, Buffer.from(new Uint8Array(data, 0, n))];
+}
+function netCall(op, up, ul, bp, bl, sp, sl) {
+  const tool = op === 1 ? 'мережа.взяти' : 'мережа.послати', url = text(up, ul), u = splitUrl(url);
+  if (op < 1 || op > 3) return refuse(tool, url, 'невідома операція');
+  if (!urlAllowed(u, narrowed(tool, sp, sl))) return refuse(tool, url, 'поза печаткою');
+  if (!countOk(tool, (s) => s === u.host || s === `${u.host}:${u.port}`)) return refuse(tool, url, 'понад квоту');
+  const body = op === 1 ? null : Buffer.from(bytes(bp, bl));
+  const [k, d] = ask({ t: 'net', u, method: op === 1 ? 'GET' : 'POST', body, ctype: op === 2 ? 'text/plain; charset=utf-8' : 'application/json', version: VERSION });
+  witness('дія господаря', { 'інструмент': tool, 'адреса': url, ...(k === 0 ? { 'байтів': d.length } : { 'не_вдалося': k }), ...(body ? { 'надіслано_байтів': body.length } : {}) });
+  return kindReply(k, d);
+}
+function procCall(ap, al, sp, sl) {
+  const argv = text(ap, al).split('\0'), shown = argv.join(' ');
+  if (!cmdAllowed(argv, narrowed('процес', sp, sl))) return refuse('процес', shown, 'поза печаткою');
+  if (!countOk('процес', (s) => cmdAllowed(argv, [s]) !== null)) return refuse('процес', shown, 'понад квоту');
+  const found = resolveCmd(argv[0]);
+  if (!found) return kindReply(2, Buffer.alloc(0));
+  if (found.some((x) => writableDirs.some((w) => inside(x, w)) || inside(x, homeReal))) return kindReply(3, Buffer.from(found[0]));
+  const [k, d] = ask({ t: 'proc', via: found[0], argv, cwd: progDir });
+  witness('дія господаря', { 'інструмент': 'процес', 'шлях': found[0], 'аргументи': argv, 'вид': k });
+  return kindReply(k, d);
+}
 const hasClock = wanted.some((w) => w.tool === 'час');
 let isolated = false;
 // Вивід у термінал власника: чесне ядро вже показує невидиме як ⟨U+XXXX⟩ (visible), тож тут це нічого не змінює; зіпсоване ж
@@ -556,7 +603,8 @@ const imports = { ngr: {
     writeTrace(line, pendingBody); pendingBody = null;
     if (!isolated) {                 // межа — не печатка ядра, а цей перелік імпортів: запис не залежить від того, що скаже модуль
       isolated = true;
-      hostRecord('ізоляція', { 'ядро': 'wasm', 'закрито': ['мережа', 'процеси', ...(scopes('файл.писати').length || dbWrite.length ? [] : ['запис'])], 'причина': null });
+      hostRecord('ізоляція', { 'ядро': 'wasm', 'закрито': [...(netScopes('мережа.взяти').length || netScopes('мережа.послати').length ? [] : ['мережа']),
+        ...(netScopes('процес').length ? [] : ['процеси']), ...(scopes('файл.писати').length || dbWrite.length ? [] : ['запис'])], 'причина': null });
       for (const [e, f] of early.splice(0)) hostRecord(e, f);
     }
   },
@@ -567,11 +615,29 @@ const imports = { ngr: {
   mono: () => process.hrtime.bigint() / 1000000n,
   random: (p, l) => { crypto.randomFillSync(bytes(p, l)); },
   db: (op, a, b, p, l) => dbCall(op, a, b, p, l),
+  net: (op, up, ul, bp, bl, sp, sl) => netCall(op, up, ul, bp, bl, sp, sl),
+  proc: (ap, al, sp, sl) => procCall(ap, al, sp, sl),
 } };
 if (isMainThread) {
-  const worker = new Worker(fileURLToPath(import.meta.url), { argv: [], workerData: { argv: process.argv, fds, stores, mainTrace }, resourceLimits: { stackSizeMb: 1024 } });
+  const ctrlSab = new SharedArrayBuffer(12), dataSab = new SharedArrayBuffer(2 * 1024 * 1024 + 64);
+  const live = new Set();                // групи процесів, що ще живуть: строк чи падіння модуля зупиняють і їх
+  const worker = new Worker(fileURLToPath(import.meta.url), { argv: [], workerData: { argv: process.argv, fds, stores, mainTrace, ctrlSab, dataSab }, resourceLimits: { stackSizeMb: 1024 } });
+  worker.on('message', async (m) => {
+    let r;
+    try {
+      r = m.t === 'net' ? await request(m.u, m.method, m.body === null ? null : Buffer.from(m.body), m.ctype, m.version)
+        : m.t === 'proc' ? await runProcess(m.via, m.argv, m.cwd, live) : [1, Buffer.from('невідомий запит')];
+    } catch (e) { r = [2, Buffer.from(String(e?.message ?? e))]; }
+    const [k, d] = r, ctrl = new Int32Array(ctrlSab), n = Math.min(d.length, dataSab.byteLength);
+    new Uint8Array(dataSab).set(d.subarray(0, n));
+    ctrl[1] = n; ctrl[2] = k;
+    Atomics.store(ctrl, 0, 1);
+    Atomics.notify(ctrl, 0);
+  });
+  const killLive = () => { for (const g of live) { try { process.kill(-g, 'SIGKILL'); } catch { /* уже немає */ } } };
   const finish = (code, msg) => {          // слід завершує цей потік: модуль уже нічого не допише
     clearTimeout(timer);
+    killLive();
     const tail = fs.readFileSync(mainTrace, 'utf8').trimEnd().split('\n').pop();
     if (tail) { const r = JSON.parse(tail); n = r['№']; prev = r['хеш']; }
     // код 4 — модуль упав: у сліді це «внутрішня», як у еталона, щоб --перевірити-слід --json давав «внутрішня_помилка» (суд 16)
@@ -586,7 +652,7 @@ if (isMainThread) {
     const why = String(e.message ?? e).slice(0, 200);
     finish(4, `✗ модуль упав: ${why}${why === 'unreachable' ? ` (можливо, замало --памʼять ${memMb} МБ: стек ядра сам займає 1 ГБ)` : ''}`);
   });
-  worker.on('exit', (code) => { if (!stopping) { clearTimeout(timer); process.exit(code); } });
+  worker.on('exit', (code) => { if (!stopping) { clearTimeout(timer); killLive(); process.exit(code); } });
 } else {
 // скільки памʼяті просить модуль — з його ж секції імпортів (env.memory, найменше сторінок), а не з тексту LinkError: той
 // у кожного рушія свій (Node 20 і 22 пишуть по-різному, ПК 2026-11-07). Ядро просить 1 ГБ стека (нативно 4 ГБ): без нього
@@ -613,6 +679,7 @@ function memInitial(b) {
 }
 const maximum = memMb * 16, initial = memInitial(wasmBytes);
 if (initial > maximum) fail(2, `✗ --памʼять ${memMb} МБ: модуль просить більше (стек ядра сам займає 1 ГБ)`);
+bridge = [new Int32Array(W.ctrlSab), W.dataSab];
 const memory = new WebAssembly.Memory({ initial, maximum });
 imports.env = { memory };
 const inst = new WebAssembly.Instance(mod, imports);

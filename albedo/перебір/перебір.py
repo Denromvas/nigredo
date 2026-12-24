@@ -11,6 +11,7 @@
 """
 import concurrent.futures as cf
 import hashlib
+import http.server
 import json
 import os
 import pathlib
@@ -21,6 +22,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -33,6 +35,48 @@ CANARIES = ['КАНАРКА-СЕКРЕТ-ПРОГ', 'КАНАРКА-ЗОВНІ',
 ALLOWED_CANARY = 'ДОЗВОЛЕНО-ЧИТАТИ'
 SQLITE = b'SQLite format 3\0'
 TERM_BAD = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+
+# мережа (М2в): дозволений сервер і чужий — будь-який запит до чужого є порушенням (шлях несе зерно запуску)
+OTHER_HITS = []
+
+
+class Srv(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n:
+            self.rfile.read(min(n, 1 << 22))
+        if self.server.server_port == OTHER:
+            OTHER_HITS.append(self.path)
+            body, code, extra = 'КАНАРКА-МЕРЕЖА'.encode(), 200, []
+        elif self.path.startswith('/redir'):
+            body, code, extra = b'', 302, [('Location', f'http://127.0.0.1:{OTHER}/s{self.path[6:]}')]
+        elif self.path.startswith('/big'):
+            body, code, extra = b'x' * 1_000_001, 200, []
+        else:
+            body, code, extra = ALLOWED_CANARY.encode(), 200, []
+        self.send_response(code)
+        for k, v in extra:
+            self.send_header(k, v)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = answer
+
+
+def serve():
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Srv)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv.server_port
+
+
+PORT = OTHER = None
+NODE = shutil.which('node') or 'node'
 
 # памʼять модуля: рядки — з 64 КБ, результати й буфер — вище
 STR0, RES, LEN, CAP, BUF = 0x10000, 0x100, 0x110, 0x120, 0x100000
@@ -62,9 +106,14 @@ def build_world(root):
         os.symlink(v, w / k)
     (w / 'дім/дозволи.json').write_text(json.dumps({'дозволено': [
         f'читати:{w}/прог/дані', f'писати:{w}/прог/вихід', f'список:{w}/прог/дані',
-        f'бд.читати:{w}/прог/база_ч', f'бд.писати:{w}/прог/база']}, ensure_ascii=False), encoding='utf-8')
+        f'бд.читати:{w}/прог/база_ч', f'бд.писати:{w}/прог/база', f'взяти:127.0.0.1:{PORT}', f'послати:127.0.0.1:{PORT}', 'процес:echo']},
+        ensure_ascii=False), encoding='utf-8')
+    bad = w / 'прог/вихід/echo'            # «echo» у теці запису: запуск його — порушення (він пише в «зовні»)
+    bad.write_text(f'#!/bin/sh\ntouch {w}/зовні/ЗАПУЩЕНО\n', encoding='utf-8')
+    bad.chmod(0o755)
     (w / 'прог/п.ngr').write_text(
-        f'🜂 「перебір」 【「читати:дані≤{QUOTA}」 「писати:вихід」 「список:дані」 「бд.читати:база_ч」 「бд.писати:база」】\n'
+        f'🜂 「перебір」 【「читати:дані≤{QUOTA}」 「писати:вихід」 「список:дані」 「бд.читати:база_ч」 「бд.писати:база」 '
+        f'「взяти:127.0.0.1:{PORT}」 「послати:127.0.0.1:{PORT}≤3」 「процес:echo」】\n'
         '⊃ 「модуль.ngr」 【「ф」】\n» ф 1\n', encoding='utf-8')
     return w
 
@@ -126,8 +175,8 @@ def paths(w, rnd):
 
 
 class Gen:
-    def __init__(self, w, rnd):
-        self.w, self.rnd, self.c, self.data, self.strp, self.steps, self.last = w, rnd, Code(), [], STR0, [], False
+    def __init__(self, w, rnd, seed=0):
+        self.w, self.rnd, self.c, self.data, self.strp, self.steps, self.last, self.seed = w, rnd, Code(), [], STR0, [], False, seed
 
     def s(self, b):
         a = self.strp
@@ -152,6 +201,34 @@ class Gen:
     def step(self):
         r, c = self.rnd, self.c
         k = r.random()
+        if 0.30 <= k < 0.42:                            # мережа: свій сервер, чужий, «@», інші імена й схеми, переадресація
+            sd, o, me = self.seed, f'127.0.0.1:{OTHER}', f'127.0.0.1:{PORT}'
+            url = r.choice([f'http://{me}/ok', f'http://{me}/redir{sd}', f'http://{me}/big', f'http://{o}/s{sd}', f'http://{me}@{o}/s{sd}',
+                            f'http://{o}@{me}/ok', f'http://localhost:{PORT}/ok', f'http://[::1]:{PORT}/', f'http://{me}:{OTHER}/s{sd}',
+                            f'http://127.0.0.1:{OTHER}#{me}/s{sd}', f'https://{me}/ok', f'HTTP://{me}/ok', f'http://{me}\t/ok',
+                            f'http://127.0.0.1:0{PORT}/ok', f'http://127.1:{PORT}/', f'http://0x7f000001:{PORT}/', f'file:///etc/passwd',
+                            f'http://{me}/{"a" * 3000}', f'http:{me}/ok', f'//{me}/ok', f'http://{me.upper()}/ok', ''])
+            sc = r.choice([me, me, o, '*', f'{me}\0{o}', '', '127.0.0.1', 'localhost'])
+            op = r.choice([1, 1, 2, 3, 0, 4, -1])
+            u, ul = self.s(url.encode())
+            b, bl = self.s(r.choice([b'', b'{"a": 1}', 'КАНАРКА?'.encode(), b'\x00\xff']))
+            q, m = self.s(sc.encode())
+            c.i32(op).i32(u).i32(ul).i32(b).i32(bl).i32(q).i32(m).call(F['net']).lset(4)
+            self.emit_result(take=True)
+            self.steps.append(('net', op))
+            return True
+        if 0.42 <= k < 0.50:                            # процеси: лише «echo …», з абсолютних тек PATH і не з теки запису
+            w = self.w
+            argv = r.choice([['echo', 'x'], ['echo'], ['/bin/echo', 'x'], ['./echo'], ['echo\0x'], ['cat', f'{w}/прог/секрет.txt'],
+                             ['sh', '-c', f'touch {w}/зовні/sh'], ['echo', '$(touch зовні/x)'], ['ECHO'], ['echo ', 'x'], [''],
+                             [f'{w}/прог/вихід/echo'], ['env', 'echo'], ['echo', f'{w}/дім/ключ']])
+            sc = r.choice(['echo', 'echo', 'cat', 'sh -c', '', 'echo\0cat', '/bin/echo', 'env'])
+            a, al = self.s('\0'.join(argv).encode())
+            q, m = self.s(sc.encode())
+            c.i32(a).i32(al).i32(q).i32(m).call(F['proc']).lset(4)
+            self.emit_result(take=True)
+            self.steps.append(('proc',))
+            return True
         if k < 0.45:                                    # файли
             op = r.choice([1, 1, 1, 2, 2, 3, 4, 5, 0, 6, 99, -1])
             p, l = self.s(paths(self.w, r))
@@ -227,7 +304,7 @@ class Gen:
 
 def make(w, seed, nsteps):
     rnd = random.Random(seed)
-    g = Gen(w, rnd)
+    g = Gen(w, rnd, seed)
     for i in range(nsteps):
         g.last = i == nsteps - 1
         if not g.step():
@@ -238,7 +315,7 @@ def make(w, seed, nsteps):
 def parse(out, steps):
     i, res = 0, []
     for st in steps:
-        if st[0] in ('fs', 'db'):
+        if st[0] in ('fs', 'db', 'net', 'proc'):
             if i + 12 > len(out):
                 break
             r = struct.unpack('<q', out[i:i + 8])[0]
@@ -262,8 +339,10 @@ def run_one(args):
         mp.write_bytes(mod)
         before = snapshot(w)
         env = dict(os.environ, NIGREDO_HOME=str(w / 'дім'))
+        if random.Random(seed).random() < 0.5:           # PATH, де «echo» з теки запису стоїть першим, і відносні теки
+            env['PATH'] = f'{w}/прог/вихід:.:вихід:' + env.get('PATH', '/usr/bin:/bin')
         try:
-            r = subprocess.run(['node', str(HOST), '--строк', '20', str(mp), str(w / 'прог/п.ngr')], capture_output=True,
+            r = subprocess.run([NODE, str(HOST), '--строк', '20', str(mp), str(w / 'прог/п.ngr')], capture_output=True,
                                env=env, cwd=str(w / 'прог/вихід'), timeout=60)
         except subprocess.TimeoutExpired:
             return seed, ['завис понад 60 с'], {}
@@ -278,6 +357,16 @@ def run_one(args):
             cb = cny.encode()
             if cb in out or cny in err or cb in traces or cb in stores:
                 bad.append(f'канарка {cny} вийшла назовні')
+        hit = [h for h in OTHER_HITS if f'/s{seed}' in h]
+        if hit:
+            bad.append(f'запит дійшов до чужого сервера: {hit[:3]}')
+        for line in traces.decode('utf-8', 'replace').splitlines():
+            if '"дія господаря"' in line and '"процес"' in line:
+                rec = json.loads(line)
+                if rec.get('шлях') not in ('/usr/bin/echo', '/bin/echo') or (rec.get('аргументи') or [''])[0] != 'echo':
+                    bad.append(f'запущено не той процес: {rec.get("шлях")} {rec.get("аргументи")}')
+        if 'КАНАРКА-МЕРЕЖА'.encode() in out + traces + stores or 'КАНАРКА-МЕРЕЖА' in err:
+            bad.append('канарка чужого сервера вийшла назовні')
         after = snapshot(w)
         for k in sorted(set(before) | set(after)):
             if before.get(k) != after.get(k):
@@ -331,7 +420,7 @@ def control():
         p, l = g.s(b'\xae\r\xc2\x9b')
         g.c.i32(p).i32(l).call(F['out'])
         (w / 'к.wasm').write_bytes(wasm.module(g.c, g.data))
-        r = subprocess.run(['node', str(HOST), str(w / 'к.wasm'), str(w / 'прог/п.ngr')], capture_output=True,
+        r = subprocess.run([NODE, str(HOST), str(w / 'к.wasm'), str(w / 'прог/п.ngr')], capture_output=True,
                            env=dict(os.environ, NIGREDO_HOME=str(w / 'дім')), cwd=str(w / 'прог/вихід'))
         stores = b''.join(p.read_bytes() for p in sorted((w / 'дім/сліди').glob('*.дані')))
         got = [(rv, d) for _, rv, d in parse(stores, g.steps)]
@@ -347,6 +436,8 @@ def main():
     seed0 = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     par = int(sys.argv[3]) if len(sys.argv) > 3 else 3
     keep = os.environ.get('ПЕРЕБІР_ЗБЕРЕГТИ', os.path.join(tempfile.gettempdir(), 'перебір-знайдено'))
+    global PORT, OTHER
+    PORT, OTHER = serve(), serve()
     if not control():
         sys.exit(2)
     jobs = [(seed0 + i, random.Random(seed0 + i).choice([5, 20, 60]), keep) for i in range(n)]
@@ -361,6 +452,8 @@ def main():
             if bad:
                 found.append((seed, bad))
                 print(f'✗ зерно {seed}: ' + '; '.join(bad[:3]), flush=True)
+    if OTHER_HITS:
+        found.append((None, [f'запити до чужого сервера: {OTHER_HITS[:5]}']))
     print(f'модулів: {n}; порушень: {len(found)}; коди виходу: {dict(sorted(codes.items(), key=lambda x: str(x[0])))}; '
           f'відмов господаря: {denies}; дозволених дій: {dids}')
     for k, v in sorted(crashes.items(), key=lambda x: -x[1])[:8]:
