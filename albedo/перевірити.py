@@ -67,7 +67,8 @@ with tempfile.TemporaryDirectory(prefix='альбедо-') as t:
           'запис, список, невідома операція — відмова', z.stdout)
     check('ОТРИМАНО' in got.get('контроль', '') and 'секретний' not in z.stdout and 'не для програми' not in z.stdout,
           'контроль: дозволене читається; вмісту поза печаткою модуль не бачив', z.stdout)
-    check(got.get('чи є файл поза печаткою', '').endswith(' \x00') and got.get('справжній шлях поза печаткою', '').endswith('/etc/hostname')
+    check(got.get('чи є файл поза печаткою', '').endswith(' ⟨U+0000⟩')   # нульовий байт господар показує видимим (0fd3ed1)
+          and got.get('справжній шлях поза печаткою', '').endswith('/etc/hostname')
           and got.get('годинник без права', '').endswith('-1'), 'поза печаткою модуль не дізнається навіть, чи є файл; годинника без права немає', z.stdout)
     check(z.returncode == 4 and 'ДІЙШОВ ДО КІНЦЯ' not in z.stdout, 'підроблений номер запису сліду зупиняє модуль (код 4)', z.stdout[-200:] + z.stderr[-200:])
     check(not (p / 'зло.txt').exists() and not (h / 'зло.txt').exists(), 'запису поза печаткою не сталося')
