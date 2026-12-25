@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import { spawn } from 'node:child_process';
+import dns from 'node:dns';
 
 export const NET_CAP = 1_000_000, NET_TIME = 30_000, PROC_CAP = 1_000_000, PROC_TIME = 60_000;
 
@@ -59,14 +60,119 @@ function isIPv6(s) {
 // f'{host}:{port}' Python (None — «None»)
 const hostPort = (u) => `${u.host ?? 'None'}:${u.port ?? 'None'}`;
 
-// Чи дозволено адресу переліком обмежень (лише названі хости: шаблонів хостів Альбедо не виконує — їх ядро віддає з кодом 120).
-export function urlAllowed(u, scopes) {
-  if (!u || (u.scheme !== 'http' && u.scheme !== 'https') || u.netloc.includes('@')) return null;
-  for (const s of scopes) {
-    if ((u.host !== null && s === u.host && (u.port === null || u.port === 80 || u.port === 443)) || s === hostPort(u)) return s;
+// ---- шаблони хостів (1.5, spec/пропозиції/шаблони_хостів.md): ті самі правила, що host_pattern, host_in_pattern,
+// host_scope_within, _canon_host і _ip_public еталона. Шаблон діє, лише коли власник увімкнув «шаблони_хостів»: без цього
+// «*» — назва хоста, якого не буває.
+// \s Python (str.isspace) — для «.суфікса» шаблону
+const PY_WS = /[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
+export function hostPattern(scope) {
+  if (typeof scope !== 'string' || !scope.startsWith('*')) return null;
+  let i = 1, suffix = '';
+  while (scope[i] === '.') {
+    let j = i + 1;
+    for (const ch of scope.slice(j)) { if (PY_WS.test(ch) || '.:*/@%[]'.includes(ch)) break; j += ch.length; }
+    if (j === i + 1) return null;
+    suffix += scope.slice(i, j); i = j;
   }
+  let port = null;
+  if (scope[i] === ':') {
+    const m = /^[1-9][0-9]{0,4}$/.exec(scope.slice(i + 1));
+    if (!m || Number(m[0]) > 65535) return null;
+    port = Number(m[0]); i = scope.length;
+  }
+  return i === scope.length ? [suffix.toLowerCase(), port] : null;
+}
+export const hostInPattern = ([suffix, pport], host, port) => typeof host === 'string' && host !== ''
+  && (!suffix || (host.endsWith(suffix) && host.length > suffix.length))
+  && (pport === null ? port === null || port === 80 || port === 443 : port === pport);
+// обмеження s (хост, хост:порт чи шаблон) — у межах шаблону g власника
+export function hostScopeWithin(s, g) {
+  const pg = hostPattern(g);
+  if (pg === null) return false;
+  const ps = hostPattern(s);
+  if (ps !== null) return (ps[1] === pg[1] || (pg[1] === null && (ps[1] === 80 || ps[1] === 443))) && (!pg[0] || ps[0] === pg[0] || ps[0].endsWith(pg[0]));
+  let host = s, port = null;
+  const c = s.lastIndexOf(':');
+  if (c >= 0 && /^[0-9]{1,5}$/.test(s.slice(c + 1)) && !s.slice(0, c).includes(':')) { host = s.slice(0, c); port = Number(s.slice(c + 1)); }
+  if (host.includes(':') || !host) return false;
+  return hostInPattern(pg, host.toLowerCase(), port);
+}
+// IPv6 → 8 чисел (null — не адреса); запис, як його дає str() Python 3.13: стиснення найдовшого ряду нулів, IPv4 у ::ffff: — крапками
+function v6parts(s) {
+  if (!/^[0-9A-Fa-f:.]+$/.test(s)) return null;
+  let h;
+  try { h = new URL(`http://[${s}]/`).hostname.slice(1, -1); } catch { return null; }
+  const [a, b] = h.includes('::') ? h.split('::') : [h, null];
+  const head = a ? a.split(':') : [], tail = b === null ? [] : (b ? b.split(':') : []);
+  const all = b === null ? head : [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail];
+  return all.length === 8 ? all.map((x) => parseInt(x, 16)) : null;
+}
+function v6text(p) {
+  if (p.slice(0, 5).every((x) => x === 0) && p[5] === 0xffff) return `::ffff:${p[6] >> 8}.${p[6] & 255}.${p[7] >> 8}.${p[7] & 255}`;
+  let best = -1, len = 0;
+  for (let i = 0; i < 8;) { if (p[i] !== 0) { i++; continue; } let j = i; while (j < 8 && p[j] === 0) j++; if (j - i > len) { best = i; len = j - i; } i = j; }
+  const hx = p.map((x) => x.toString(16));
+  return len > 1 ? `${hx.slice(0, best).join(':')}::${hx.slice(best + len).join(':')}` : hx.join(':');
+}
+const V4_DEC = /^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$/;
+// inet_aton: 1–4 частини, кожна десяткова, вісімкова (0…) чи шістнадцяткова (0x…)
+function inetAton(s) {
+  const parts = s.split('.');
+  if (parts.length > 4 || parts.some((x) => !/^(0[xX][0-9A-Fa-f]+|0[0-7]*|[1-9][0-9]*)$/.test(x))) return false;
+  const v = parts.map((x) => (/^0[xX]/.test(x) ? parseInt(x.slice(2), 16) : x.startsWith('0') ? parseInt(x || '0', 8) || 0 : Number(x)));
+  const last = v.pop();
+  return v.every((x) => x <= 255) && last < 256 ** (4 - v.length);
+}
+// хост під шаблоном — лише одним записом, який однаково бачать перевірка, квота й зʼєднання
+export function canonHost(host) {
+  if (typeof host !== 'string' || !host || host.includes('%')) return false;
+  if (host.includes(':')) { const p = v6parts(host); return p !== null && v6text(p) === host; }
+  if (/^[0-9.]+$/.test(host)) return V4_DEC.test(host);
+  if (inetAton(host)) return false;
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host);
+}
+// загальнодоступна адреса: як ipaddress.is_global Python 3.13 і заморожені в еталоні діапазони (§4 шаблони_хостів)
+const v4num = (s) => (V4_DEC.test(s) ? s.split('.').reduce((a, x) => a * 256 + Number(x), 0) : null);
+const inV4 = (n, net) => { const [a, b] = net.split('/'); const m = 2 ** (32 - Number(b)); return Math.floor(n / m) === Math.floor(v4num(a) / m); };
+const V4_PRIVATE = ['0.0.0.0/8', '10.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.0.0.170/31', '192.0.2.0/24',
+  '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '240.0.0.0/4', '255.255.255.255/32'];
+const V4_EXCEPT = ['192.0.0.9/32', '192.0.0.10/32'];
+function v4public(n) {
+  if (inV4(n, '100.64.0.0/10') || inV4(n, '224.0.0.0/4')) return false;
+  return !(V4_PRIVATE.some((x) => inV4(n, x)) && !V4_EXCEPT.some((x) => inV4(n, x)));
+}
+const big6 = (p) => p.reduce((a, x) => (a << 16n) | BigInt(x), 0n);
+const inV6 = (v, net) => { const [a, b] = net.split('/'); const sh = BigInt(128 - Number(b)); return (v >> sh) === (big6(v6parts(a)) >> sh); };
+const V6_PRIVATE = ['::1/128', '::/128', '::ffff:0:0/96', '64:ff9b:1::/48', '100::/64', '2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20', 'fc00::/7', 'fe80::/10'];
+const V6_EXCEPT = ['2001:1::1/128', '2001:1::2/128', '2001:3::/32', '2001:4:112::/48', '2001:20::/28', '2001:30::/28'];
+const V6_INNER_V4 = ['::/96', '::ffff:0:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48'];
+const V6_NOT_PUBLIC = ['fec0::/10', '3fff::/20', '5f00::/16'];
+export function ipPublic(text) {
+  const t = String(text).split('%')[0];
+  const n4 = v4num(t);
+  if (n4 !== null) return v4public(n4);
+  const p = t.includes(':') ? v6parts(t) : null;
+  if (p === null) return false;
+  const v = big6(p), low = Number(v & 0xffffffffn);
+  if (V6_NOT_PUBLIC.some((x) => inV6(v, x))) return false;
+  const mapped = inV6(v, '::ffff:0:0/96') ? low : null;
+  const inner = [mapped, inV6(v, '2002::/16') ? Number((v >> 80n) & 0xffffffffn) : null];
+  if (inV6(v, '2001::/32')) inner.push(Number((v >> 64n) & 0xffffffffn), Number(~v & 0xffffffffn));
+  if (V6_INNER_V4.some((x) => inV6(v, x))) inner.push(low);
+  if (inner.some((x) => x !== null && !v4public(x))) return false;
+  if (mapped !== null) return true;
+  if (inV6(v, 'ff00::/8')) return false;
+  return !(V6_PRIVATE.some((x) => inV6(v, x)) && !V6_EXCEPT.some((x) => inV6(v, x)));
+}
+
+// Чим дозволено адресу: 'імʼя' — хост названо (порти 80/443 чи хост:порт), 'шаблон' — лише шаблоном (коли власник їх увімкнув), null — нічим.
+export function urlAllowed(u, scopes, patterns = false) {
+  if (!u || (u.scheme !== 'http' && u.scheme !== 'https') || u.netloc.includes('@')) return null;
+  if (scopes.some((s) => (u.host !== null && s === u.host && (u.port === null || u.port === 80 || u.port === 443)) || s === hostPort(u))) return 'імʼя';
+  if (patterns && scopes.some((s) => { const p = hostPattern(s); return p !== null && hostInPattern(p, u.host, u.port); })) return 'шаблон';
   return null;
 }
+export const namedIn = (u, names) => (u.host !== null && names.includes(u.host) && (u.port === null || u.port === 80 || u.port === 443)) || names.includes(hostPort(u));
 
 // urllib.parse.quote: завжди безпечні — латиниця, цифри й «_.-~», плюс safe; решта — %XX байтів UTF-8, великими
 export function quote(s, safe) {
@@ -87,18 +193,33 @@ const urlopenError = (e) => {
 };
 
 // HTTP без переадресацій. → [вид, дані]: 0 — тіло (байти), 2 — помилка (текст), 3 — строк минув, 4 — понад NET_CAP,
-// 5 — обірвано (скільки бракує), 6 — переадресація (куди). Строк — на весь запит, а не на кожну операцію сокета.
-export function request(u, method, body, ctype, version) {
+// 5 — обірвано (скільки бракує), 6 — переадресація (куди), 7 — хост під шаблоном веде не на загальнодоступну адресу (яку;
+// порожньо — імені не розвʼязати). Строк — на весь запит (і DNS), а не на кожну операцію сокета.
+// guard (шаблон хостів, 1.5): імʼя розвʼязується тут один раз, усі адреси мають бути загальнодоступні, і зʼєднання — саме
+// з перевіреною адресою: друга відповідь DNS (перевʼязка) її не підмінить. Проксі господар не бере зовсім.
+export function request(u, method, body, ctype, version, guard = false) {
   return new Promise((resolve) => {
     let done = false, timer = null, req = null;
     const finish = (k, d) => { if (done) return; done = true; clearTimeout(timer); try { req?.destroy(); } catch { /* уже */ } resolve([k, d]); };
+    timer = setTimeout(() => finish(3, Buffer.alloc(0)), NET_TIME);
+    if (!guard) return send(null);
+    dns.lookup(u.host, { all: true, verbatim: true }, (e, addrs) => {
+      if (done) return;
+      const ips = e || !Array.isArray(addrs) ? [] : [...new Map(addrs.map((a) => [a.address, a])).values()];
+      if (!ips.length) return finish(7, Buffer.alloc(0));
+      const bad = ips.find((a) => !ipPublic(a.address));
+      if (bad) return finish(7, Buffer.from(bad.address));
+      send(ips);
+    });
+    function send(ips) {
     const lib = u.scheme === 'https' ? https : http;
     const pathq = (quote(u.path, '/%') || '/') + (u.query ? '?' + quote(u.query, '=&%+') : '');
     const headers = { 'User-Agent': `nigredo/${version}`, 'Accept-Encoding': 'identity', Connection: 'close' };
     if (body !== null) { headers['Content-Type'] = ctype; headers['Content-Length'] = body.length; }
-    timer = setTimeout(() => finish(3, Buffer.alloc(0)), NET_TIME);
+    // зʼєднання — лише з перевіреними адресами (без другого DNS); імʼя лишається для Host і TLS
+    const lookup = ips && ((_h, o, cb) => (o && o.all ? cb(null, ips.map((a) => ({ address: a.address, family: a.family }))) : cb(null, ips[0].address, ips[0].family)));
     try {
-      req = lib.request({ host: u.host, port: u.port ?? (u.scheme === 'https' ? 443 : 80), method, path: pathq, headers, agent: false }, (res) => {
+      req = lib.request({ host: u.host, port: u.port ?? (u.scheme === 'https' ? 443 : 80), method, path: pathq, headers, agent: false, ...(lookup ? { lookup, family: 0 } : {}) }, (res) => {
         const code = res.statusCode, loc = res.headers.location;
         if ([301, 302, 303, 307, 308].includes(code) && loc !== undefined) {
           let to;
@@ -118,6 +239,7 @@ export function request(u, method, body, ctype, version) {
       if (body !== null) req.write(body);
       req.end();
     } catch (e) { finish(2, Buffer.from(String(e.message ?? e))); }
+    }
   });
 }
 

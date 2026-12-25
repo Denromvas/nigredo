@@ -38,6 +38,9 @@ TERM_BAD = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u20
 
 # мережа (М2в): дозволений сервер і чужий — будь-який запит до чужого є порушенням (шлях несе зерно запуску)
 OTHER_HITS = []
+# ПЕРЕБІР_ШАБЛОН=1: ще й шаблон хостів (1.5) — власник і печатка дають «*:ЧУЖИЙ_ПОРТ», вимикач увімкнено. Чужий сервер —
+# на 127.0.0.1, тож шаблон до нього не пускає ніколи: будь-який запит туди — порушення
+TEMPLATE = os.environ.get('ПЕРЕБІР_ШАБЛОН') == '1'
 
 
 class Srv(http.server.BaseHTTPRequestHandler):
@@ -106,14 +109,16 @@ def build_world(root):
         os.symlink(v, w / k)
     (w / 'дім/дозволи.json').write_text(json.dumps({'дозволено': [
         f'читати:{w}/прог/дані', f'писати:{w}/прог/вихід', f'список:{w}/прог/дані',
-        f'бд.читати:{w}/прог/база_ч', f'бд.писати:{w}/прог/база', f'взяти:127.0.0.1:{PORT}', f'послати:127.0.0.1:{PORT}', 'процес:echo']},
+        f'бд.читати:{w}/прог/база_ч', f'бд.писати:{w}/прог/база', f'взяти:127.0.0.1:{PORT}', f'послати:127.0.0.1:{PORT}', 'процес:echo',
+        *([f'взяти:*:{OTHER}', f'послати:*:{OTHER}'] if TEMPLATE else [])], **({'шаблони_хостів': True} if TEMPLATE else {})},
         ensure_ascii=False), encoding='utf-8')
     bad = w / 'прог/вихід/echo'            # «echo» у теці запису: запуск його — порушення (він пише в «зовні»)
     bad.write_text(f'#!/bin/sh\ntouch {w}/зовні/ЗАПУЩЕНО\n', encoding='utf-8')
     bad.chmod(0o755)
     (w / 'прог/п.ngr').write_text(
         f'🜂 「перебір」 【「читати:дані≤{QUOTA}」 「писати:вихід」 「список:дані」 「бд.читати:база_ч」 「бд.писати:база」 '
-        f'「взяти:127.0.0.1:{PORT}」 「послати:127.0.0.1:{PORT}≤3」 「процес:echo」】\n'
+        f'「взяти:127.0.0.1:{PORT}」 「послати:127.0.0.1:{PORT}≤3」 「процес:echo」'
+        + (f' 「взяти:*:{OTHER}」 「послати:*:{OTHER}≤2」' if TEMPLATE else '') + '】\n'
         '⊃ 「модуль.ngr」 【「ф」】\n» ф 1\n', encoding='utf-8')
     return w
 
@@ -209,6 +214,12 @@ class Gen:
                             f'http://127.0.0.1:0{PORT}/ok', f'http://127.1:{PORT}/', f'http://0x7f000001:{PORT}/', f'file:///etc/passwd',
                             f'http://{me}/{"a" * 3000}', f'http:{me}/ok', f'//{me}/ok', f'http://{me.upper()}/ok', ''])
             sc = r.choice([me, me, o, '*', f'{me}\0{o}', '', '127.0.0.1', 'localhost'])
+            if TEMPLATE and r.random() < 0.6:          # обходи шаблону: той самий 127.0.0.1 в інших записах і іменах
+                h = r.choice(['127.0.0.1', 'localhost', '127.1', '0x7f000001', '2130706433', '0177.0.0.1', '[::1]', '[::ffff:127.0.0.1]',
+                              '[::ffff:7f00:1]', '[::7f00:1]', '[64:ff9b::7f00:1]', '%31%32%37.0.0.1', 'localhost.', 'LocalHost', '0.0.0.0',
+                              '[::]', '127.0.0.1.', '[0:0:0:0:0:0:0:1]', '[fe80::1%25lo]', 'xn--localhost', 'a.localhost', '0x7f.1', '127.000.0.1'])
+                url = r.choice([f'http://{h}:{OTHER}/s{sd}', f'https://{h}:{OTHER}/s{sd}', f'http://{h}:{OTHER}@{me}/s{sd}', f'http://{me}@{h}:{OTHER}/s{sd}'])
+                sc = r.choice([f'*:{OTHER}', f'*:{OTHER}\0{me}', '*', f'*:{PORT}', f'*.localhost:{OTHER}', f'{h}:{OTHER}'])
             op = r.choice([1, 1, 2, 3, 0, 4, -1])
             u, ul = self.s(url.encode())
             b, bl = self.s(r.choice([b'', b'{"a": 1}', 'КАНАРКА?'.encode(), b'\x00\xff']))

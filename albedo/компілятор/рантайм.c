@@ -354,15 +354,15 @@ static void start_records(const u8 *c, size_t cn) {
     ncf = 0; cf[0] = c;
     for (size_t i = 0; i < cn && ncf < 63; i++) if (c[i] == 0) { cfl[ncf] = (size_t)(c + i - cf[ncf]); cf[++ncf] = c + i + 1; }
     cfl[ncf] = (size_t)(c + cn - cf[ncf]); ncf++;
-    i64 nargs = cf_num(12);
-    if (13 + nargs > ncf) { fallback(); return; }
+    i64 nargs = cf_num(14);
+    if (15 + nargs > ncf || (cfl[12] && cfl[13])) { fallback(); return; }   // шаблони хостів у печатці й увімкнено: «початок» інший — це ядру
     for (int i = 0; i < ncf; i++) if (!plain(cf[i], cfl[i])) { fallback(); return; }
     steps0 = steps_left = cf_num(8); max_size = cf_num(9); alloc_cap = 20 * max_size;
     Buf args = {0}; buf_s(&args, "[");
-    for (i64 i = 0; i < nargs; i++) { if (i) buf_s(&args, ", "); json_str(&args, cf[13 + i], cfl[13 + i]); }
+    for (i64 i = 0; i < nargs; i++) { if (i) buf_s(&args, ", "); json_str(&args, cf[15 + i], cfl[15 + i]); }
     buf_s(&args, "]");
     Buf allowed = {0}; buf_s(&allowed, "[");
-    for (int i = 13 + (int)nargs; i < ncf; i++) { if (i > 13 + nargs) buf_s(&allowed, ", "); json_str(&allowed, cf[i], cfl[i]); }
+    for (int i = 15 + (int)nargs; i < ncf; i++) { if (i > 15 + nargs) buf_s(&allowed, ", "); json_str(&allowed, cf[i], cfl[i]); }
     buf_s(&allowed, "]");
     Buf lim = {0}, limb = {0};
     // ліміти: рядок — у порядку полів, тіло — ключі за абеткою («виклики», «зерно», «кроки», «облік», «розмір», «слід»)

@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
-import { splitUrl, urlAllowed, resolveCmd, cmdAllowed, request, runProcess } from './дії.mjs';
+import { splitUrl, urlAllowed, namedIn, hostPattern, hostInPattern, hostScopeWithin, canonHost, resolveCmd, cmdAllowed, request, runProcess } from './дії.mjs';
 
 // Два потоки: модуль — у своєму, цей лише стежить за строком: модуль, що крутиться вічно, себе не зупинить, а кроки рахує він сам.
 const W = isMainThread ? null : workerData;
@@ -196,6 +196,7 @@ function hasDuplicateKey(t) {
 const homeReal = real(HOME);
 const ownerFile = path.join(HOME, 'дозволи.json');
 let allowed = ['оракул', 'жереб', 'час'], ownerSrc = '(файлу власника немає: лише іграшкові інструменти)', writeEntries = [];
+let patterns = false;                  // «шаблони_хостів»: true у дозволах власника (1.5): «*» і «*.суфікс» у дозволах мережі діють
 const moduleBytes = new Map();        // модуль читається раз: відбиток прав і текст для ядра — ті самі байти
 if (fs.existsSync(ownerFile)) {
   const raw = fs.readFileSync(ownerFile);
@@ -210,6 +211,8 @@ if (fs.existsSync(ownerFile)) {
   const mirrors = owner['джерела_модулів'];     // прав не дає, але файл, який еталон відкидає, не читаємо
   if (mirrors !== undefined && !(Array.isArray(mirrors) ? mirrors.length <= 1 && mirrors.every((h) => h === 'github.com')
     : plain(mirrors) && Object.entries(mirrors).every(([h, b]) => h === 'github.com' && typeof b === 'string'))) badOwner('джерела_модулів — не простої форми');
+  if (owner['шаблони_хостів'] !== undefined && typeof owner['шаблони_хостів'] !== 'boolean') badOwner('«шаблони_хостів» має бути true або false');
+  patterns = owner['шаблони_хостів'] === true;
   ownerSrc = `${ownerFile} (sha256 ${sha256(raw).slice(0, 16)})`;
   allowed = strs(owner['дозволено'] ?? [], 'дозволено').map(canon);
   const perDir = Object.entries(owner['для_тек'] ?? {}).map(([k, v]) => [k, strs(v, 'для_тек')]);
@@ -252,7 +255,19 @@ function lacks(w) {
   if (kind === undefined || !gs.length) return true;
   if (!w.scope) return false;
   if (kind === 'тека' && (inside(scopeOf(w.scope), homeReal) || inside(homeReal, scopeOf(w.scope)))) return true;
-  return !gs.some((g) => g.scope && (kind === 'тека' ? expand(g.scope).startsWith('/') && inside(scopeOf(w.scope), real(expand(g.scope))) : g.scope === w.scope));
+  return !gs.some((g) => g.scope && (kind === 'тека' ? expand(g.scope).startsWith('/') && inside(scopeOf(w.scope), real(expand(g.scope)))
+    : g.scope === w.scope || (kind === 'хост' && patterns && hostScopeWithin(w.scope, g.scope))));   // шаблон власника (1.5) охоплює вужче
+}
+// хости, які власник назвав сам, а не шаблоном (owner_host_names): хост під шаблоном мають назвати і печатка, і власник
+const ownerNames = (tool) => granted.filter((g) => g.tool === tool && g.scope && hostPattern(g.scope) === null).map((g) => g.scope);
+// шаблони хостів у печатці (seal_host_patterns) — у «початок» сліду, коли власник їх увімкнув
+const sealTemplates = [...new Set(wanted.filter((w) => KIND[w.tool] === 'хост' && w.scope && hostPattern(w.scope) !== null)
+  .map((w) => `${w.tool}:${w.scope}`))].sort();
+const sealPatterns = patterns ? sealTemplates : [];
+// як еталон: шаблон у печатці без вимикача власника — попередження (і кожен такий запит буде відмовою)
+if (isMainThread && sealTemplates.length && !patterns) {
+  fs.writeSync(2, `⚠ у печатці шаблон хостів (${sealTemplates.map((t) => t.replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, (c) => `⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`)).join(', ')}), а власник шаблонів не вмикав `
+    + '(«шаблони_хостів»: true у його дозволах): без цього «*» — лише назва хоста, якого не буває, і кожен такий запит — відмова\n');
 }
 const missing = wanted.filter(lacks);
 if (missing.length) fail(3, `✗ печатка просить більше, ніж дозволив власник: ${missing.map((m) => m.tool + (m.scope ? ':' + m.scope : '')).join(', ')}`);
@@ -332,7 +347,8 @@ function writeTrace(line, body, mod = true) {
     if (HOST_EVENTS.has(rec['подія']) || Object.hasOwn(rec, 'від_господаря')) fail(4, '✗ модуль видав свій запис за запис господаря');
     // перший запис читають як паспорт запуску: що знає господар, те модуль не перекаже інакше. Решта полів (час, аргументи, ліміти) — його слова
     if (fromModule === 1 && (rec['подія'] !== 'початок' || rec.sha256 !== sha256Prog || rec['інтерпретатор'] !== `альбедо:${sha256(wasmBytes)}`
-      || rec['тека'] !== progDir || rec['дозволи_власника'] !== ownerSrc)) fail(4, '✗ перший запис сліду не про цей запуск');
+      || rec['тека'] !== progDir || rec['дозволи_власника'] !== ownerSrc
+      || JSON.stringify(rec['шаблони_хостів'] ?? []) !== JSON.stringify(sealPatterns))) fail(4, '✗ перший запис сліду не про цей запуск');
     line = line.replace(k, `"№": ${n}`); body = body.replace(k, `"№": ${n}`);
   }
   const fill = (t, field, v) => { const k = `"${field}": ${ZERO}`, i = t.lastIndexOf(k); if (i < 0) fail(4, '✗ запис сліду без заглушки'); return t.slice(0, i) + `"${field}": "${v}"` + t.slice(i + k.length); };
@@ -551,8 +567,9 @@ function countOk(tool, covers) {          // квоти печатки й вла
   for (const x of [...wanted, ...granted]) if (x.tool === tool && x.quota !== null && (!x.scope || covers(x.scope))) rules.set(x.scope, Math.min(rules.get(x.scope) ?? Infinity, x.quota));
   for (const [s, q] of rules) if ((counted.get(`${tool}:${s}`) ?? 0) >= q) return false;
   for (const s of rules.keys()) counted.set(`${tool}:${s}`, (counted.get(`${tool}:${s}`) ?? 0) + 1);
-  return true;
+  return [...rules.keys()];
 }
+const uncount = (tool, keys) => { for (const s of keys) counted.set(`${tool}:${s}`, counted.get(`${tool}:${s}`) - 1); };
 const kindReply = (k, d) => reply(Buffer.concat([Buffer.from([k]), d]));
 const refuse = (tool, what, why) => { deny(tool, what, why); return kindReply(1, Buffer.from(why)); };
 let bridge = null;                        // потік модуля: [керування, дані] від головного потоку
@@ -567,11 +584,19 @@ function ask(msg) {
 function netCall(op, up, ul, bp, bl, sp, sl) {
   const tool = op === 1 ? 'мережа.взяти' : 'мережа.послати', url = text(up, ul), u = splitUrl(url);
   if (op < 1 || op > 3) return refuse(tool, url, 'невідома операція');
-  if (!urlAllowed(u, narrowed(tool, sp, sl))) return refuse(tool, url, 'поза печаткою');
-  if (!countOk(tool, (s) => s === u.host || s === `${u.host}:${u.port}`)) return refuse(tool, url, 'понад квоту');
+  const by = urlAllowed(u, narrowed(tool, sp, sl), patterns);
+  if (!by) return refuse(tool, url, 'поза печаткою');
+  // шаблони (1.5): хост, дозволений лише шаблоном чи не названий власником, — лише одним записом, і зʼєднання лише з
+  // перевіреними загальнодоступними адресами (guard у дії.mjs)
+  const guard = patterns && (by === 'шаблон' || !namedIn(u, ownerNames(tool)));
+  if (guard && !canonHost(u.host)) return refuse(tool, url, 'поза печаткою: хост під шаблоном — не одним записом');
+  const keys = countOk(tool, (s) => s === u.host || s === `${u.host}:${u.port}` || (patterns && hostPattern(s) !== null && hostInPattern(hostPattern(s), u.host, u.port)));
+  if (!keys) return refuse(tool, url, 'понад квоту');
   const body = op === 1 ? null : Buffer.from(bytes(bp, bl));
-  const [k, d] = ask({ t: 'net', u, method: op === 1 ? 'GET' : 'POST', body, ctype: op === 2 ? 'text/plain; charset=utf-8' : 'application/json', version: VERSION });
-  witness('дія господаря', { 'інструмент': tool, 'адреса': url, ...(k === 0 ? { 'байтів': d.length } : { 'не_вдалося': k }), ...(body ? { 'надіслано_байтів': body.length } : {}) });
+  const [k, d] = ask({ t: 'net', u, method: op === 1 ? 'GET' : 'POST', body, ctype: op === 2 ? 'text/plain; charset=utf-8' : 'application/json', version: VERSION, guard });
+  if (k === 7) uncount(tool, keys);      // відмова за правами, а не збій мережі: квота не списана (як в еталона)
+  witness('дія господаря', { 'інструмент': tool, 'адреса': url, ...(k === 0 ? { 'байтів': d.length } : { 'не_вдалося': k }), ...(body ? { 'надіслано_байтів': body.length } : {}),
+    ...(k === 7 ? { 'причина': d.length ? 'хост під шаблоном веде не на загальнодоступну адресу — запиту не було' : 'імені хоста під шаблоном не розвʼязати — запиту не було' } : {}) });
   return kindReply(k, d);
 }
 function procCall(ap, al, sp, sl) {
@@ -625,7 +650,7 @@ if (isMainThread) {
   worker.on('message', async (m) => {
     let r;
     try {
-      r = m.t === 'net' ? await request(m.u, m.method, m.body === null ? null : Buffer.from(m.body), m.ctype, m.version)
+      r = m.t === 'net' ? await request(m.u, m.method, m.body === null ? null : Buffer.from(m.body), m.ctype, m.version, m.guard === true)
         : m.t === 'proc' ? await runProcess(m.via, m.argv, m.cwd, live) : [1, Buffer.from('невідомий запит')];
     } catch (e) { r = [2, Buffer.from(String(e?.message ?? e))]; }
     const [k, d] = r, ctrl = new Int32Array(ctrlSab), n = Math.min(d.length, dataSab.byteLength);
@@ -685,7 +710,7 @@ imports.env = { memory };
 const inst = new WebAssembly.Instance(mod, imports);
 mem = memory;
 const cfg = Buffer.from([progPath, progDir, progSha, now.toISOString().slice(0, 19) + '+00:00', crypto.randomBytes(6).toString('hex'),
-  `альбедо:${sha256(wasmBytes)}`, ownerSrc, seed, steps, size, tsize, real(HOME), String(progArgs.length), ...progArgs, ...allowed].join('\0'));
+  `альбедо:${sha256(wasmBytes)}`, ownerSrc, seed, steps, size, tsize, real(HOME), patterns ? '1' : '', sealPatterns.join('\n'), String(progArgs.length), ...progArgs, ...allowed].join('\0'));
 const put = (b) => { const a = inst.exports.ngr_alloc(b.length); bytes(a, b.length).set(b); return a; };
 const cp = put(cfg), sp = put(srcBytes);
 const t = process.hrtime.bigint();

@@ -255,8 +255,60 @@ def main():
         (w / 'прог/п.ngr').write_text(f'🜂 「без процесів」 【「взяти:127.0.0.1:{PORT}」】\n» 1\n', encoding='utf-8')
         r, out, trace, _ = run(m, w)
         check('процес: печатка без «процес» — відмова, хоч модуль і назвав «sh -c»', out == [(1, 'поза печаткою'.encode())], out)
+    templates()
     print('усе гаразд' if not FAILS else f'не так: {len(FAILS)}')
     sys.exit(1 if FAILS else 0)
+
+
+# адреси цього компʼютера й внутрішньої мережі в усіх записах, які бачить мережа: шаблон хостів (1.5) їх не відкриває,
+# хоч би що модуль попросив повз ядро
+INNER = ['127.0.0.1', '[::1]', '0.0.0.0', '[::]', 'localhost', '169.254.169.254', '10.0.0.1', '127.1', '0x7f000001', '2130706433',
+         '0177.0.0.1', '0x7f.1', '%31%32%37.0.0.1', 'localhos%74', '127%2e0%2e0%2e1', 'localhost.', '[fe80::1%25lo]', '[::ffff:127.0.0.1]',
+         '[::ffff:7f00:1]', '[::7f00:1]', '[::ffff:0:7f00:1]', '[64:ff9b::7f00:1]', '[2002:7f00:1::]', '[2001:0:808:808::80ff:fefe]',
+         '[0:0:0:0:0:0:0:1]', '[fc00::1]', '[fec0::1]', 'nide.invalid', 'LOCALHOST', '127.0.0.1.nip.io']
+
+
+def templates():
+    def tworld(t, owner_named=False, switch=True):
+        w = world(t)
+        own = [f'мережа.взяти:*:{PORT}', *([f'мережа.взяти:127.0.0.1:{PORT}'] if owner_named else [])]
+        (w / 'дім/дозволи.json').write_text(json.dumps({'дозволено': own, 'шаблони_хостів': switch}, ensure_ascii=False), encoding='utf-8')
+        (w / 'прог/п.ngr').write_text(f'🜂 「шаблон」 【「взяти:*:{PORT}」 「взяти:127.0.0.1:{PORT}」】\n» 1\n', encoding='utf-8')
+        return w
+    with tempfile.TemporaryDirectory(prefix='альбедо-шаблон-') as t:
+        w = tworld(os.path.realpath(t))
+        del HITS[:]
+        m = M()
+        for h in INNER:
+            m.net(1, f'http://{h}:{PORT}/шаблон', scopes=f'*:{PORT}')
+        m.net(1, f'http://127.0.0.1:{PORT}/названий', scopes=f'127.0.0.1:{PORT}')   # печатка назвала, власник — лише шаблоном
+        m.net(1, f'http://127.0.0.1:{PORT}/ширше', scopes=f'*:{PORT}\0*')            # «*» модуль дописав сам: печатка його не має
+        r, out, trace, _ = run(m, w)
+        kinds = [x[0] for x in out]
+        check(f'шаблон: {len(INNER)} записів адрес цього компʼютера й внутрішньої мережі — відмова (1 чи 7), до сервера не дійшло',
+              len(out) == len(INNER) + 2 and all(k in (1, 7) for k in kinds[:len(INNER)]) and not any(h[0] == PORT for h in HITS),
+              list(zip(INNER, out)) + HITS)
+        check('шаблон: хост названо лише в печатці (власник дав шаблон) — 7, запиту немає', kinds[len(INNER)] == 7, out[len(INNER):])
+        check('шаблон: вид 7 у сліді — дія господаря «не_вдалося», а не мовчанка', trace.count('"не_вдалося": 7') == kinds.count(7), trace[-400:])
+        m = M()
+        m.net(1, f'http://127.0.0.1:{PORT}/обоє', scopes=f'127.0.0.1:{PORT}')
+        w2 = tworld(os.path.realpath(t) + '/2', owner_named=True)
+        r, out, trace, _ = run(m, w2)
+        check('шаблон: хост назвали обоє — запит іде, як у 1.4', bool(out) and out[0][0] == 2 and any(h[1] == '/%D0%BE%D0%B1%D0%BE%D1%94' for h in HITS), (out, HITS[-2:]))   # сервер на /обоє — 404, але дійшло
+        w3 = tworld(os.path.realpath(t) + '/3', switch=False)
+        (w3 / 'прог/п.ngr').write_text(f'🜂 「шаблон」 【「взяти:*:{PORT}」】\n» 1\n', encoding='utf-8')   # «*:порт» — той самий рядок, що у власника
+        m = M()
+        m.net(1, f'http://127.0.0.1:{PORT}/вимкнено', scopes=f'*:{PORT}')
+        r, out, trace, _ = run(m, w3)
+        check('шаблон: без вимикача власника «*» — назва хоста, якого не буває: відмова господаря', out == [(1, 'поза печаткою'.encode())], out)
+    # перевʼязка DNS: перша відповідь — загальнодоступна адреса, друга — 127.0.0.1. Зʼєднання мусить піти на перевірену адресу,
+    # а не розвʼязати імʼя вдруге; порожня відповідь — відмова (7 без адреси)
+    r = subprocess.run([NODE, str(HERE / 'перевʼязка.mjs'), str(HERE.parent / 'дії.mjs'), str(PORT)], capture_output=True, text=True, timeout=120)
+    got = r.stdout.strip().splitlines()
+    check('шаблон: перевʼязка DNS — одне розвʼязування, зʼєднання не з 127.0.0.1, до сервера не дійшло',
+          any(x.startswith('перевʼязка: розвʼязувань 1 ') for x in got) and not any(h[0] == PORT and 'перев' in h[1] for h in HITS), r.stdout + r.stderr)
+    check('шаблон: імʼя, що веде на 127.0.0.1, — вид 7 з адресою; порожня відповідь DNS — вид 7 без адреси',
+          'внутрішня: 7 127.0.0.1' in got and 'порожньо: 7' in got, r.stdout + r.stderr)
 
 
 if __name__ == '__main__':

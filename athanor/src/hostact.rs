@@ -96,6 +96,183 @@ fn caps_of(it: &Interp, tool: &str) -> Vec<String> {
     it.caps.get(tool).cloned().unwrap_or_default()
 }
 
+// ---------------------------------------------------------------- шаблони хостів (1.5): як host_pattern, host_in_pattern,
+// _canon_host, _host_allowed, owner_host_names еталона. Діють, лише коли власник увімкнув «шаблони_хостів».
+
+thread_local! {
+    /// (вимикач власника, хости, які власник назвав сам: «інструмент:обмеження»)
+    static OWNER: std::cell::RefCell<(bool, Vec<String>)> = std::cell::RefCell::new((false, Vec::new()));
+}
+
+/// Від господаря: вимикач «шаблони_хостів» і дозволи власника (канонічні записи).
+pub fn set_owner(patterns: bool, allowed: &[&str]) {
+    let mut names = Vec::new();
+    for a in allowed {
+        if let Ok((base, _)) = crate::parser::split_quota(&crate::parser::canon_perm(a)) {
+            let (t, _, sc) = crate::parser::partition(&base, ':');
+            let (t, sc) = (t.trim_matches(crate::parser::py_ws), sc.trim_matches(crate::parser::py_ws));
+            if matches!(t, "мережа.взяти" | "мережа.послати") && !sc.is_empty() && host_pattern(sc).is_none() {
+                names.push(format!("{}:{}", t, sc));
+            }
+        }
+    }
+    OWNER.with(|o| *o.borrow_mut() = (patterns, names));
+}
+
+fn patterns_on() -> bool {
+    OWNER.with(|o| o.borrow().0)
+}
+
+/// «*» чи «*.суфікс», за бажанням «:порт» (1…65535 без нулів попереду) → (суфікс малими з крапкою чи "", порт).
+pub fn host_pattern(scope: &str) -> Option<(String, Option<u32>)> {
+    let rest = scope.strip_prefix('*')?;
+    let cs: Vec<char> = rest.chars().collect();
+    let (mut i, mut suffix) = (0, String::new());
+    while i < cs.len() && cs[i] == '.' {
+        let mut j = i + 1;
+        while j < cs.len() && !crate::parser::py_ws(cs[j]) && !".:*/@%[]".contains(cs[j]) {
+            j += 1;
+        }
+        if j == i + 1 {
+            return None;
+        }
+        suffix.extend(&cs[i..j]);
+        i = j;
+    }
+    let mut port = None;
+    if i < cs.len() && cs[i] == ':' {
+        let d: String = cs[i + 1..].iter().collect();
+        if d.is_empty() || d.len() > 5 || d.starts_with('0') || !d.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: u32 = d.parse().ok()?;
+        if n > 65535 {
+            return None;
+        }
+        port = Some(n);
+        i = cs.len();
+    }
+    if i != cs.len() {
+        return None;
+    }
+    Some((suffix.to_lowercase(), port))
+}
+
+pub fn host_in_pattern(pat: &(String, Option<u32>), host: Option<&str>, port: Option<u32>) -> bool {
+    let Some(h) = host else { return false };
+    !h.is_empty()
+        && (pat.0.is_empty() || (h.ends_with(&pat.0) && h.len() > pat.0.len()))
+        && match pat.1 {
+            None => matches!(port, None | Some(80) | Some(443)),
+            Some(p) => port == Some(p),
+        }
+}
+
+/// IPv6 так, як його пише str() Python 3.13: найдовший ряд нулів (від двох) — «::», IPv4 у ::ffff: — крапками.
+fn v6_text(a: &std::net::Ipv6Addr) -> String {
+    let p = a.segments();
+    if p[..5].iter().all(|&x| x == 0) && p[5] == 0xffff {
+        return format!("::ffff:{}.{}.{}.{}", p[6] >> 8, p[6] & 255, p[7] >> 8, p[7] & 255);
+    }
+    let (mut best, mut len, mut i) = (0usize, 0usize, 0usize);
+    while i < 8 {
+        if p[i] != 0 {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < 8 && p[j] == 0 {
+            j += 1;
+        }
+        if j - i > len {
+            best = i;
+            len = j - i;
+        }
+        i = j;
+    }
+    let hx: Vec<String> = p.iter().map(|x| format!("{:x}", x)).collect();
+    if len > 1 {
+        format!("{}::{}", hx[..best].join(":"), hx[best + len..].join(":"))
+    } else {
+        hx.join(":")
+    }
+}
+
+/// inet_aton: 1–4 частини, десяткові, вісімкові (0…) чи шістнадцяткові (0x…), у межах.
+fn inet_aton(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    if parts.len() > 4 {
+        return false;
+    }
+    let mut v = Vec::new();
+    for x in &parts {
+        let n = if let Some(h) = x.strip_prefix("0x").or_else(|| x.strip_prefix("0X")) {
+            if h.is_empty() || !h.bytes().all(|b| b.is_ascii_hexdigit()) || h.len() > 16 {
+                return false;
+            }
+            u64::from_str_radix(h, 16).ok()
+        } else if x.starts_with('0') {
+            if !x.bytes().all(|b| (b'0'..=b'7').contains(&b)) || x.len() > 22 {
+                return false;
+            }
+            u64::from_str_radix(x, 8).ok()
+        } else {
+            if x.is_empty() || !x.bytes().all(|b| b.is_ascii_digit()) || x.len() > 20 {
+                return false;
+            }
+            x.parse::<u64>().ok()
+        };
+        let Some(n) = n else { return false };
+        v.push(n);
+    }
+    let last = v.pop().unwrap_or(0);
+    v.iter().all(|&x| x <= 255) && last < 256u64.pow(4 - v.len() as u32)
+}
+
+fn name_like(h: &str) -> bool {
+    h.split('.').all(|l| {
+        let b = l.as_bytes();
+        !b.is_empty() && b.len() <= 63
+            && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+            && b[0] != b'-' && b[b.len() - 1] != b'-'
+    })
+}
+
+/// Хост під шаблоном — лише одним записом, який однаково бачать перевірка, квота й зʼєднання (суд 18).
+pub fn canon_host(host: Option<&str>) -> bool {
+    let Some(h) = host else { return false };
+    if h.is_empty() || h.contains('%') {
+        return false;
+    }
+    if h.contains(':') {
+        return h.parse::<std::net::Ipv6Addr>().map_or(false, |a| v6_text(&a) == h);
+    }
+    if h.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return h.parse::<std::net::Ipv4Addr>().map_or(false, |a| a.to_string() == h);
+    }
+    !inet_aton(h) && name_like(h)
+}
+
+/// Хост назвав сам власник (а не шаблон) — для цього інструмента.
+fn owner_named(tool: &str, host: &Option<String>, port: Option<u32>) -> bool {
+    OWNER.with(|o| {
+        let names = &o.borrow().1;
+        let hp = format!("{}:{}", tool, host_port(host, port));
+        names.contains(&hp) || (host.is_some() && matches!(port, None | Some(80) | Some(443)) && names.contains(&format!("{}:{}", tool, host.as_deref().unwrap_or(""))))
+    })
+}
+
+/// _host_allowed: 1 — хост названо, 2 — лише шаблоном, 0 — нічим.
+fn host_allowed(allowed: &[String], host: &Option<String>, port: Option<u32>) -> u8 {
+    if (host.as_ref().map_or(false, |h| allowed.contains(h)) && matches!(port, None | Some(80) | Some(443))) || allowed.contains(&host_port(host, port)) {
+        return 1;
+    }
+    if patterns_on() && allowed.iter().any(|s| host_pattern(s).map_or(false, |p| host_in_pattern(&p, host.as_deref(), port))) {
+        return 2;
+    }
+    0
+}
+
 /// _url_ok: права на адресу (без дії) → рядок адреси.
 pub fn url_ok(it: &mut Interp, tool: &'static str, url: &V, pos: Pos) -> R<String> {
     if let Val::Str(s) = &url.v {
@@ -104,13 +281,16 @@ pub fn url_ok(it: &mut Interp, tool: &'static str, url: &V, pos: Pos) -> R<Strin
         }
     }
     let allowed = caps_of(it, tool);
+    let pats = patterns_on();
     let ok = match &url.v {
         Val::Str(s) => match split(&s.s) {
             Ok(p) => {
+                let by = host_allowed(&allowed, &p.host, p.port);
                 (p.scheme == "http" || p.scheme == "https")
                     && !p.netloc.contains('@')
-                    && ((p.host.as_ref().map_or(false, |h| allowed.contains(h)) && matches!(p.port, None | Some(80) | Some(443)))
-                        || allowed.contains(&host_port(&p.host, p.port)))
+                    && by != 0
+                    // суд 18: коли діють шаблони, хост під шаблоном (чи не названий власником) — лише одним записом
+                    && !(pats && (by == 2 || !owner_named(tool, &p.host, p.port)) && !canon_host(p.host.as_deref()))
             }
             Err(()) => false,
         },
@@ -126,7 +306,17 @@ pub fn url_ok(it: &mut Interp, tool: &'static str, url: &V, pos: Pos) -> R<Strin
             ("причина".into(), J::s("хост, порт чи адреса поза печаткою")),
         ])?;
         return ngr(
-            format!("{}: «{}» поза дозволеним ({}; інший порт, ніж 80/443, треба дозволити явно як хост:порт; без логіна в адресі)", tool, u, allowed.join(", ")),
+            format!(
+                "{}: «{}» поза дозволеним ({}; інший порт, ніж 80/443, треба дозволити явно як хост:порт; без логіна в адресі{})",
+                tool,
+                u,
+                allowed.join(", "),
+                if pats {
+                    "; хост під шаблоном — лише одним записом: малі латинські літери, цифри, дефіси (IDNA — xn--), без «%» і крапки наприкінці; IPv4 — чотири десяткові числа"
+                } else {
+                    ""
+                }
+            ),
             pos,
         );
     }
@@ -163,10 +353,14 @@ pub fn cmd_ok(it: &mut Interp, argv: &V, pos: Pos) -> R<Vec<String>> {
     Ok(args)
 }
 
-/// Чи підпадає адреса під обмеження квоти (тип «хост»): хост чи хост:порт. Шаблонів тут немає — їх Атанор віддає еталону.
+/// Чи підпадає адреса під обмеження квоти (тип «хост»): хост чи хост:порт; квота на шаблон — усі його хости разом (1.5).
 pub fn quota_host(scope: &str, url: &str) -> bool {
     match split(url) {
-        Ok(p) => p.host.as_deref() == Some(scope) || host_port(&p.host, p.port) == scope,
+        Ok(p) => {
+            p.host.as_deref() == Some(scope)
+                || host_port(&p.host, p.port) == scope
+                || (patterns_on() && host_pattern(scope).map_or(false, |pat| host_in_pattern(&pat, p.host.as_deref(), p.port)))
+        }
         Err(()) => false,
     }
 }
@@ -243,6 +437,27 @@ pub fn http(it: &mut Interp, tool: &'static str, url: &V, body: Option<&V>, pos:
         4 => ngr(format!("{}: відповідь понад {} байтів — частину не читаю мовчки: {}", tool, NET_CAP, u), pos),
         5 => ngr(format!("{}: відповідь обірвано — бракує {} байтів до Content-Length, неповну не віддаю мовчки: {}", tool, txt(), u), pos),
         6 => ngr(format!("{}: переадресацію на «{}» заборонено — дозвольте й візьміть ту адресу явно", tool, txt()), pos),
+        // 7 — хост під шаблоном (1.5): господар не знайшов загальнодоступної адреси, запиту не було. Відмова за правами: «заборонено», квота не списана
+        7 => {
+            let ip = txt();
+            let agent = it.agent.clone();
+            let why = if ip.is_empty() {
+                "хост дозволено лише шаблоном, а його імені тут не розвʼязати — адреси не перевірити".to_string()
+            } else {
+                format!("хост дозволено лише шаблоном, а він веде на адресу {} — цього компʼютера чи внутрішньої мережі", uni::safe(&ip))
+            };
+            it.deny(vec![
+                ("агент".into(), J::Str(agent)),
+                ("назва".into(), J::s(tool)),
+                ("адреса".into(), J::Str(uni::safe(&u))),
+                ("причина".into(), J::Str(why)),
+            ])?;
+            if ip.is_empty() {
+                ngr(format!("{}: «{}» — хост дозволено лише шаблоном (у печатці чи в дозволах власника), а його імені тут не розвʼязати: шаблон відкриває лише перевірені загальнодоступні адреси — такий хост мають назвати і печатка, і власник", tool, u), pos)
+            } else {
+                ngr(format!("{}: «{}» — хост дозволено лише шаблоном (у печатці чи в дозволах власника), а він веде на адресу цього компʼютера чи внутрішньої мережі; шаблон таких адрес не відкриває — такий хост мають назвати і печатка, і власник", tool, u), pos)
+            }
+        }
         // 1 — відмовив господар (чесне ядро сюди не доходить: воно перевірило те саме вище)
         _ => ngr(format!("{}: господар відмовив: {}", tool, txt()), pos),
     }

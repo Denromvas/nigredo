@@ -114,7 +114,8 @@ fn say(t: &str) {
 }
 
 /// Запуск програми. Конфіг — поля через нуль від господаря: шлях, тека, sha256, час, запуск, інтерпретатор, дозволи_власника, зерно,
-/// кроки, розмір, межа сліду, тека власника, число аргументів, аргументи, далі — дозволено. Усе, що виходить з модуля, — через імпорти «ngr»: які дії
+/// кроки, розмір, межа сліду, тека власника, «шаблони_хостів» («1» чи порожньо), шаблони хостів печатки (через \n), число
+/// аргументів, аргументи, далі — дозволено. Усе, що виходить з модуля, — через імпорти «ngr»: які дії
 /// насправді відбудуться, вирішує господар, а не цей код.
 #[no_mangle]
 pub extern "C" fn ngr_run(c: *const u8, cn: usize, p: *const u8, n: usize) -> i32 {
@@ -123,8 +124,10 @@ pub extern "C" fn ngr_run(c: *const u8, cn: usize, p: *const u8, n: usize) -> i3
     let src = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned();
     let (path, cwd, home) = (f[0].to_string(), f[1].to_string(), f[11].to_string());
     let num = |i: usize| f[i].parse::<i64>().unwrap_or(0);
-    let nargs = num(12) as usize;
-    let (args, allowed) = (&f[13..13 + nargs], &f[13 + nargs..]);
+    let nargs = num(14) as usize;
+    let (args, allowed) = (&f[15..15 + nargs], &f[15 + nargs..]);
+    let seal_pats: Vec<&str> = f[13].split('\n').filter(|x| !x.is_empty()).collect();
+    hostact::set_owner(f[12] == "1", allowed);
     // підпис автора перевіряє лише еталон: без нього програму не виконуємо, навіть як звичайну
     let lines: Vec<&str> = src.split('\n').collect();
     let last = if lines.last() == Some(&"") { lines.len().checked_sub(2) } else { lines.len().checked_sub(1) };
@@ -210,6 +213,11 @@ pub extern "C" fn ngr_run(c: *const u8, cn: usize, p: *const u8, n: usize) -> i3
         ("дозволено".into(), J::Arr(allowed.iter().map(|a| J::s(a)).collect())),
         ("ліміти".into(), J::Obj(vec![("кроки".into(), J::Int(num(8))), ("розмір".into(), J::Int(num(9))), ("слід".into(), J::Int(num(10))), ("зерно".into(), J::Num(f[7].to_string())), ("облік".into(), J::s("робота")), ("виклики".into(), J::Int(crate::lang::MAX_DEPTH as i64))])),
     ];
+    // шаблони хостів (1.5) — лише коли вони є в печатці й власник їх увімкнув: решта слідів — як у 1.4
+    let mut head = head;
+    if f[12] == "1" && !seal_pats.is_empty() {
+        head.push(("шаблони_хостів".into(), J::Arr(seal_pats.iter().map(|a| J::s(a)).collect())));
+    }
     if it.rec("початок", head).is_err() {
         return 4;
     }
