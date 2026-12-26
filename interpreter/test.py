@@ -5326,6 +5326,25 @@ def main():
           '1.8, записи: форма з модуля (⊃), глибша область перекриває форму й іменем, і новою формою; --розбір пише оголошення',
           f'{rm18_.returncode} {rm18_.stdout!r} {rm18_.stderr[-300:]} | {rp18_.stdout[-300:]!r}')
 
+    # суд 20: поля «import»/«deleg» не ламають обходів дерева; поля стовпчиком; тексти для форм
+    (r18_ / 'в.ngr').write_text('🜂\nς з 『import b c d e f』\nς д 『deleg x y z w v』\nς інс 『tool a』\n'
+                                '» з 1 2 3 4 5 6\n» д 1 2 3 4 5 6\n» інс 1 2\n', encoding='utf-8')
+    rv18_ = [run(a + [str(r18_ / 'в.ngr')], env) for a in ([], ['--перевірити'], ['--печатка', '--json'], ['--схвалити'], ['--сухо'])]
+    (r18_ / 'к.ngr').write_text('🜂\nς товар 『\n  код\n  назва\n』\nς пара 『a\nb』\n» товар 1 2\n» пара 3 4\n', encoding='utf-8')
+    rk18_ = run([str(r18_ / 'к.ngr')], env)
+    tx18_ = [(src, w, run(['-e', '🜂\n' + src], env)) for src, w in [
+        ('ς т 『a』\n» т 1', 'запис «т» на вигляд — гліф «τ»'),
+        ('ς пара 『a b』\n» μ 【1 2】 пара', 'це виклик запису ς; функцію, що будує запис, пишуть λ: λx пара x'),
+        ('← аς 1', '«аς» — це «а» і ς')]]
+    check(all(r.returncode == 0 and 'Traceback' not in r.stderr for r in rv18_) and rk18_.returncode == 0
+          and rk18_.stdout == '『「код」 1 「назва」 2』\n『「a」 3 「b」 4』\n'
+          and all(r.returncode == 2 and w in r.stderr for _, w, r in tx18_),
+          '1.8, суд 20: поля import/deleg/tool — запуск, --перевірити, --печатка, --схвалити, --сухо без падіння; у 『』 '
+          'полів перенос вільний; форма, схожа на гліф, — «запис», не «функція»; голе імʼя форми в місці функції — '
+          'підказка λ; «аς» — підказка про грецькі літери',
+          f'{[(r.returncode, r.stderr[-200:]) for r in rv18_]} | {rk18_.returncode} {rk18_.stdout!r} {rk18_.stderr[-200:]} | '
+          + '; '.join(f'{src!r}: {r.stderr[-200:]}' for src, w, r in tx18_ if not (r.returncode == 2 and w in r.stderr)))
+
     sheet =(ROOT / 'ДЛЯ_АГЕНТІВ.md').read_text(encoding='utf-8')
     check(sheet.strip() == run(['--памʼятка'], env).stdout.strip(), 'ДЛЯ_АГЕНТІВ.md збігається з інтерпретатором',
           'перегенеруйте: ngr --памʼятка > ДЛЯ_АГЕНТІВ.md')

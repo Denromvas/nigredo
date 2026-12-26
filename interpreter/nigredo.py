@@ -961,16 +961,18 @@ def const_twin(name):
     return CONST_TWINS.get(name) or next((c for c in CONSTS if skeleton(c) == sk), None)
 
 
-def fn_glyph_twin(val, pos, pre=''):
-    """Функція, чиє імʼя на вигляд — гліф (х і ×, 匚匚 і ⊏⊏): і на виклику, і в ∘імʼя — помилка розбору."""
+def fn_glyph_twin(val, pos, pre='', rec=False):
+    """Функція (чи форма запису ς, rec), чиє імʼя на вигляд — гліф (х і ×, 匚匚 і ⊏⊏): і на виклику, і в ∘імʼя —
+    помилка розбору."""
+    what, it = ('запис', 'його') if rec else ('функція', 'її')
     twin = glyph_twin(val)
     if twin:
-        raise StaticError(f'функція «{val}» на вигляд — гліф «{twin}»: «{pre}{val} …» читається як «{pre}{twin} …»; '
-                          f'назвіть її інакше', pos)
+        raise StaticError(f'{what} «{val}» на вигляд — гліф «{twin}»: «{pre}{val} …» читається як «{pre}{twin} …»; '
+                          f'назвіть {it} інакше', pos)
     one = unit(val.rstrip('0123456789') or val)
     if len(one) == 1 and script_of(one) in ('CJK', 'HIRAGANA', 'KATAKANA'):   # 匚匚 ≈ ⊏⊏ (суд 9д)
-        raise StaticError(f'функція «{val}» — повтор одного знака «{one}»: як імʼя з одного ієрогліфа, він '
-                          f'на вигляд буває гліфом (匚 і ⊏, 田 і ⊞); назвіть її різними знаками', pos)
+        raise StaticError(f'{what} «{val}» — повтор одного знака «{one}»: як імʼя з одного ієрогліфа, він '
+                          f'на вигляд буває гліфом (匚 і ⊏, 田 і ⊞); назвіть {it} різними знаками', pos)
 
 
 def check_twins(toks):
@@ -1703,8 +1705,12 @@ class Parser:
             (s0, kids0), (s1, _) = self.frames[k], self.frames[k + 1]
             g, nm = self.t[s0], self.t[s1]
             if (s1 < self.i and g[0] == 'glyph' and g[1] in FN_SLOTS and len(kids0) in FN_SLOTS[g[1]]
-                    and nm[0] == 'name' and self.lookup(nm[1]) and not isinstance(self.lookup(nm[1]), RecForm)):
-                tip = f' — «{nm[1]}» у місці функції для {g[1]} — це виклик; функцію як значення передають ∘{nm[1]}'
+                    and nm[0] == 'name' and self.lookup(nm[1])):
+                if isinstance(self.lookup(nm[1]), RecForm):
+                    tip = (f' — «{nm[1]}» у місці функції для {g[1]} — це виклик запису ς; функцію, що будує запис, '
+                           f'пишуть λ: λx {nm[1]} x …')
+                else:
+                    tip = f' — «{nm[1]}» у місці функції для {g[1]} — це виклик; функцію як значення передають ∘{nm[1]}'
                 break
         return ((' — чекають аргументів: ' + '; '.join(out)) if out else '') + tip
 
@@ -1794,7 +1800,7 @@ class Parser:
                 raise StaticError(f'невідоме імʼя «{val}» (імена треба спершу назвати ←)'
                                   + (f'; може, {NFKC_HINTS[val]}?' if val in NFKC_HINTS else ''), pos)
             if isinstance(ar, RecForm):        # запис (1.8): виклик форми — той самий словник, що й літерал
-                fn_glyph_twin(val, pos)
+                fn_glyph_twin(val, pos, rec=True)
                 items = []
                 for f in ar:
                     items += [('lit', pos, f), self.expr()]
@@ -2095,7 +2101,10 @@ class Parser:
             return ('bind', pos, name, value)
         if g == 'ς':                           # запис (1.8): ς імʼя 『поле …』 — форма, як ← на початку інструкції
             if self.i - 1 != self.head:
-                raise StaticError('ς оголошує запис лише на початку інструкції', pos)
+                pk, pv, ppos = self.t[self.i - 2]
+                glued = pk == 'name' and ppos[0] == pos[0] and ppos[1] + len(pv) == pos[1]
+                raise StaticError('ς оголошує запис лише на початку інструкції'
+                                  + (f' (грецькі літери — це гліфи, не імена: «{pv}ς» — це «{pv}» і ς)' if glued else ''), pos)
             name, npos = self.name_tok('ς')
             if name in self.scopes[-1]:
                 raise StaticError(f'«{name}» уже назване тут — значення в Nigredo не перепризначаються', npos)
@@ -2104,21 +2113,26 @@ class Parser:
             if k2 != 'open' or v2 != '『':
                 raise StaticError(f'запис «{name}»: поля — 『імʼя …』', fpos)
             fields = []
-            while not (self.peek()[0] == 'close' and self.peek()[1] == '』'):
-                self.cont_nl()
+            self.ctx.append(('items',))         # у 『』 перенос рядка вільний, як у літералі (суд 20)
+            while True:
+                self.skip_nl()
+                if self.peek()[0] == 'close' and self.peek()[1] == '』':
+                    break
                 k3, f, ppos = self.next()
                 if k3 != 'name' or '.' in f:
                     raise StaticError(f'запис «{name}»: поле — імʼя (без крапки), а поля закриває 』', ppos)
                 if f in fields:
                     raise StaticError(f'запис «{name}»: поле «{f}» двічі', ppos)
                 fields.append(f)
+            self.ctx.pop()
             self.next()
             if not fields:
                 raise StaticError(f'запис «{name}»: щонайменше одне поле', fpos)
             self.scopes[-1][name] = RecForm(fields)
             # виконавцям — звичайне ← імʼя ∅: так його бачить і ⊃ модуля, а виклики форми вже стали словниками.
-            # Пʼятий елемент (поля) — лише для --розбір: виконавці його не читають
-            return ('bind', pos, name, ('lit', pos, None), tuple(fields))
+            # Пʼятий елемент (поля, через пробіл) — лише для --розбір: виконавці його не читають. Рядок, а не кортеж:
+            # обходи дерева беруть кортеж за вузол, і поле «import» чи «deleg» їх ламало (суд 20)
+            return ('bind', pos, name, ('lit', pos, None), ' '.join(fields))
         if g in 'λΛ':
             return self.lam(1 if g == 'λ' else 2, pos)
         if g == '⊃':
@@ -8587,7 +8601,7 @@ def explain(node, ind=0):
         return 'послідовно:\n' + '\n'.join('  ' * (ind + 1) + s for s in inner)
     if k == 'bind':
         if len(node) > 4:              # ς (1.8): форма запису
-            return f'запис {node[2]} з полями ({", ".join(node[4])})'
+            return f'запис {node[2]} з полями ({", ".join(node[4].split())})'
         return f'{node[2]} ← {explain(node[3], ind)}'
     if k == 'lam':
         return f'({param_text(node[2])}) ↦ {explain(node[3], ind)}'
@@ -9428,8 +9442,12 @@ def cheatsheet():
             '∀ пачка λч 《 ← р ξ перевір ч ¦ » ¿ § р 「гаразд」 § р 「значення」 § р 「текст」 》', '```', '',
             '```', '🜂 「записи (1.8): форма з іменами полів」 【】',
             'ς товар 『назва кат ціна』',
-            '← т 【товар 「кава」 「напої」 120 товар 「сир」 「їжа」 310 товар 「чай」 「напої」 90】',
-            '← опис λ『назва ціна』 〔{назва}: {ціна}〕',
+            '← т 【',
+            '  товар 「кава」 「напої」 120',
+            '  товар 「сир」 「їжа」 310',
+            '  товар 「чай」 「напої」 90',
+            '】',
+            '← опис λp 〔{§ p 「назва」}: {§ p 「ціна」}〕',
             '∀ ⇅ т λp －0 § p 「ціна」 λp » опис p', '```', '',
             '## Пастки', '',
             '- `ξ` (1.7): `「місце」` — `【рядок стовпець】` від печатки (рядок 1); `「цикл」` — лише цикл усередині `ξ`',
@@ -9439,6 +9457,10 @@ def cheatsheet():
             '- `ς` (1.8): `ς товар 『назва ціна』` — на початку інструкції; `товар 「кава」 120` — рівно стільки аргументів,',
             '  скільки полів, у їхньому порядку, і дає той самий словник, що літерал (і ціна, і слід ті самі). Це не функція:',
             '  `∘товар` не можна — для `μ` пишіть `λx товар …`. Модуль віддає форму `⊃ … 【「товар」】`, як функцію.',
+            '  Чого форма не ловить: хибне поле на читанні (`§ p 「назв」`) дає `∅`; переставлені аргументи одного вигляду',
+            '  проходять; у `【】` перенос вільний, тож у таблиці, де в рядку бракує значення, форма візьме наступний рядок —',
+            '  перевірте `ρ` списку. Поле — імʼя: двійник іншого імені програми (`a`/`а`) чи «схоже на число» (`б`) — помилка.',
+            '  Читати можна й `λ『назва ціна』`, але таку програму Атанор віддає еталону, а пісочниця Альбедо не запускає.',
             '- `＝0 ‰n 3` — спершу гліф, потім аргументи: «остача n на 3 дорівнює 0».',
             '- Не зійшлася арність — помилка каже, як розібрано рядок: `розібрано: ¿ (＝ a 0) (÷ s 2) 2` (кожен вираз',
             '  з аргументами — у дужках) і `чекають аргументів: ÷ (4:9) бере 2, є 1`. Вираз довший за рядок — розбийте',

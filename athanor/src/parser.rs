@@ -757,8 +757,11 @@ impl Parser {
                     return back("ς лише на початку інструкції");
                 }
                 let name = self.name_tok()?;
-                if self.scopes.last().unwrap().names.contains_key(&name) || self.scopes.last().unwrap().outward.contains(&name) {
+                if self.scopes.last().unwrap().names.contains_key(&name) {
                     return back("уже назване");
+                }
+                if self.scopes.last().unwrap().outward.contains(&name) {
+                    return back("перекриття імені, яке вже брали ззовні");
                 }
                 self.cont_nl()?;
                 if !matches!(self.peek(), Tok::Open('『')) {
@@ -766,13 +769,19 @@ impl Parser {
                 }
                 self.i += 1;
                 let mut fields: Vec<Rc<str>> = Vec::new();
-                while !matches!(self.peek(), Tok::Close('』')) {
+                self.ctx.push(Ctx::Items); // у 『』 перенос рядка вільний, як у літералі (суд 20)
+                loop {
+                    self.skip_nl();
+                    if matches!(self.peek(), Tok::Close('』')) {
+                        break;
+                    }
                     let f = self.name_tok()?;
                     if fields.contains(&f) {
                         return back("поле двічі");
                     }
                     fields.push(f);
                 }
+                self.ctx.pop();
                 self.i += 1;
                 if fields.is_empty() || fields.len() > 255 {
                     return back("поля запису");
