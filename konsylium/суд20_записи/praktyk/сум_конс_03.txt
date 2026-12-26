@@ -1,0 +1,5 @@
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/а5б_порівняння.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/а5д_json.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/б10_памʼять_агента.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/б10_сховок.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд15_облік/praktyk/г1_парасоля.ngr

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 import subprocess, os, pathlib, json, shutil, sys
 D = pathlib.Path(__file__).resolve().parent
-ENV = dict(os.environ, NIGREDO_HOME=str(D / 'дім'))
+ENV = dict(os.environ, NIGREDO_HOME=os.environ.get('NIGREDO_HOME', str(D / 'дім2')))
 T = {'е17': str(D.parent / 'ngr17.sh'), 'е18': str(D.parent / 'нгр18_еталон.sh'), 'ат18': str(D.parent / 'ngr18.sh')}
 DROP = {'час', 'запуск', 'хеш', 'попередній', 'версія', 'інтерпретатор'}
-out = D / 'сліди_сум'; out.mkdir(exist_ok=True)
+out = D / 'сліди_сум2'; out.mkdir(exist_ok=True)
 def run(w, p):
     tf = out / f'{p.parent.name}_{p.stem}.{w}.jsonl'
     for f in (tf, tf.with_name(tf.name + '.дані')):

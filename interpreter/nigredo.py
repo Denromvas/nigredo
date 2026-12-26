@@ -1707,8 +1707,9 @@ class Parser:
             if (s1 < self.i and g[0] == 'glyph' and g[1] in FN_SLOTS and len(kids0) in FN_SLOTS[g[1]]
                     and nm[0] == 'name' and self.lookup(nm[1])):
                 if isinstance(self.lookup(nm[1]), RecForm):
+                    lam = 'Λ: Λa b' if len(kids0) == 2 else 'λ: λx'     # Σ бере функцію двох аргументів
                     tip = (f' — «{nm[1]}» у місці функції для {g[1]} — це виклик запису ς; функцію, що будує запис, '
-                           f'пишуть λ: λx {nm[1]} x …')
+                           f'пишуть {lam} {nm[1]} …')
                 else:
                     tip = f' — «{nm[1]}» у місці функції для {g[1]} — це виклик; функцію як значення передають ∘{nm[1]}'
                 break
@@ -2125,14 +2126,15 @@ class Parser:
                     raise StaticError(f'запис «{name}»: поле «{f}» двічі', ppos)
                 fields.append(f)
             self.ctx.pop()
-            self.next()
+            cpos = self.next()[2]
             if not fields:
                 raise StaticError(f'запис «{name}»: щонайменше одне поле', fpos)
             self.scopes[-1][name] = RecForm(fields)
             # виконавцям — звичайне ← імʼя ∅: так його бачить і ⊃ модуля, а виклики форми вже стали словниками.
             # Пʼятий елемент (поля, через пробіл) — лише для --розбір: виконавці його не читають. Рядок, а не кортеж:
             # обходи дерева беруть кортеж за вузол, і поле «import» чи «deleg» їх ламало (суд 20)
-            return ('bind', pos, name, ('lit', pos, None), ' '.join(fields))
+            # ∅ — на місці 』 (так самохостинг показує все оголошення в «розібрано»; виконавцям позиція ∅ байдужа)
+            return ('bind', pos, name, ('lit', cpos, None), ' '.join(fields))
         if g in 'λΛ':
             return self.lam(1 if g == 'λ' else 2, pos)
         if g == '⊃':

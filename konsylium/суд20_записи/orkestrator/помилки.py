@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import subprocess, os, pathlib, sys
 D = pathlib.Path(__file__).resolve().parent
-ENV = dict(os.environ, NIGREDO_HOME=str(D / 'дім'))
+ENV = dict(os.environ, NIGREDO_HOME=os.environ.get('NIGREDO_HOME', str(D / 'дім2')))
 CASES = [l for l in open(sys.argv[1], encoding='utf-8').read().split('\n===\n') if l.strip()]
 for i, src in enumerate(CASES):
     p = D / 'пом' / f'{pathlib.Path(sys.argv[1]).stem}_{i:02d}.ngr'

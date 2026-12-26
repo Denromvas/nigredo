@@ -1,0 +1,8 @@
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/а5_обхід_дельта.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/а5б_порівняння.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/а5д_json.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/б10_памʼять_агента.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/novachok/б10_сховок.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд14_вартість/praktyk/а5_дельта.ngr
+timeout /home/claude/суд20/заморожена/konsylium/суд15_облік/praktyk/г1_парасоля.ngr
+ПІДСУМОК {'same': 3021, 'код17=2': 825, 'код17=3': 744, 'код17=0': 797, 'код17=1': 655, 'timeout': 7, 'код17=timeout': 7}

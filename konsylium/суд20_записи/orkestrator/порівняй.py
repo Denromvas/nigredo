@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Порівняти сліди двох проб (форма й літерал) на кожному виконавці; без програми/sha256/часу."""
 import sys, json, pathlib
-D = pathlib.Path(__file__).resolve().parent / 'сліди'
+D = pathlib.Path(__file__).resolve().parent / 'сліди2'
 a, b = sys.argv[1], sys.argv[2]
 DROP = ('час', 'запуск', 'хеш', 'попередній', 'програма', 'sha256')
 for w in ('е18', 'ат18', 'алб'):

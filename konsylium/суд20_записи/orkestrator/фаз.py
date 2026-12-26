@@ -2,8 +2,8 @@
 """Невеликий перебір: програми з формами ς і ті самі з літералами; еталон проти Атанора й форма проти літерала."""
 import random, subprocess, os, pathlib, json, shutil, sys
 D = pathlib.Path(__file__).resolve().parent
-ENV = dict(os.environ, NIGREDO_HOME=str(D / 'дім'))
-F = D / 'фаз'
+ENV = dict(os.environ, NIGREDO_HOME=os.environ.get('NIGREDO_HOME', str(D / 'дім2')))
+F = D / 'фаз2'; F.mkdir(exist_ok=True)
 R = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 50
 FIELDS = ['вид', 'рядок', 'назва', 'ціна', 'діти', 'мітка', 'вага']
@@ -15,7 +15,7 @@ def gen():
         nm = f'форма{i}'
         fs = R.sample(FIELDS, R.randint(1, 4))
         forms[nm] = fs
-        lines.append(f'ς {nm} 『{" ".join(fs)}』')
+        lines.append(f'ς {nm} 『{" ".join(fs)}』' if R.random() < 0.5 else 'ς ' + nm + ' 『\n' + '\n'.join('  ' + f for f in fs) + '\n』')
         lit.append(f'← {nm} ∅')
     def val(d, lit_mode):
         c = R.random()

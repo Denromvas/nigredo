@@ -2,7 +2,7 @@
 """Запуск проби на чотирьох виконавцях; порівняння виводу, коду, сліду (без часу/запуску/хешу)."""
 import json, os, subprocess, sys, pathlib
 D = pathlib.Path(__file__).resolve().parent
-ENV = dict(os.environ, NIGREDO_HOME=str(D / 'дім'))
+ENV = dict(os.environ, NIGREDO_HOME=os.environ.get('NIGREDO_HOME', str(D / 'дім2')))
 T = {'е18': [str(D.parent / 'нгр18_еталон.sh')], 'ат18': [str(D.parent / 'ngr18.sh')],
      'е17': [str(D.parent / 'ngr17.sh')], 'алб': [str(D.parent / 'альбедо18.sh')]}
 DROP = ('час', 'запуск', 'хеш', 'попередній')
@@ -17,7 +17,7 @@ def trace(p, drop_more=()):
 def run(name, prog, extra=(), who=('е18', 'ат18', 'е17', 'алб')):
     res = {}
     for w in who:
-        tf = D / 'сліди' / f'{name}.{w}.jsonl'
+        tf = D / 'сліди2' / f'{name}.{w}.jsonl'
         tf.parent.mkdir(exist_ok=True)
         if tf.exists(): tf.unlink()
         dd = tf.with_name(tf.name + '.дані')
