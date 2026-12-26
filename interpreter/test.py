@@ -4063,8 +4063,9 @@ def main():
           sp_.stdout[-900:] + sp_.stderr[-600:])
     # записи 1.8 (суд 20): проби суддів і автора — парсер мовою Nigredo дає те саме дерево й ті самі помилки, «розібрано» з
     # викликом форми (рядкові аргументи, ς у блоці) — як в еталона
-    srz_ = subprocess.run([sys.executable, str(ROOT / 'самохостинг' / 'звірити.py'), '--парсер', '-j', '4',
-                           str(ROOT / 'самохостинг' / 'зразки_записів')], capture_output=True, text=True, env=env)
+    srz_ = subprocess.run([sys.executable, str(ROOT / 'самохостинг' / 'звірити.py'), '--парсер', '-j', '4', '--виконавець', ' '.join(NGR_CMD),
+                           str(ROOT / 'самохостинг' / 'зразки_записів')],
+                          capture_output=True, text=True, env={k: v for k, v in env.items() if k != 'ALBEDO_FALLBACK'})
     nz_ = re.search(r'Програм: (\d+);.*розбіжностей 0;', srz_.stdout)
     check(srz_.returncode == 0 and nz_ and int(nz_.group(1)) >= 200,
           'самохостинг, записи 1.8 (суд 20): зразки_записів — парсер мовою Nigredo без розбіжностей з еталоном',
