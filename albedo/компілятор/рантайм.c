@@ -372,7 +372,7 @@ static void start_records(const u8 *c, size_t cn) {
     buf_s(&limb, "{\"виклики\": 20000, \"зерно\": "); buf_put(&limb, cf[7], cfl[7]); buf_s(&limb, ", \"кроки\": "); buf_put(&limb, cf[8], cfl[8]);
     buf_s(&limb, ", \"облік\": \"робота\", \"розмір\": "); buf_put(&limb, cf[9], cfl[9]); buf_s(&limb, ", \"слід\": "); buf_put(&limb, cf[10], cfl[10]); buf_s(&limb, "}");
     Field f[11] = {
-        fs_raw("версія", "\"1.7\""), fs_str("інтерпретатор", cf[5], cfl[5]), fs_str("програма", cf[0], cfl[0]), fs_str("sha256", cf[2], cfl[2]),
+        fs_raw("версія", "\"1.8\""), fs_str("інтерпретатор", cf[5], cfl[5]), fs_str("програма", cf[0], cfl[0]), fs_str("sha256", cf[2], cfl[2]),
         { "аргументи", args, {0} }, fs_str("час", cf[3], cfl[3]), fs_str("запуск", cf[4], cfl[4]), fs_str("тека", cf[1], cfl[1]),
         fs_str("дозволи_власника", cf[6], cfl[6]), { "дозволено", allowed, {0} }, { "ліміти", lim, limb } };
     rec_emit("початок", f, 11);

@@ -211,7 +211,7 @@ def main():
         check('мережа: HTTP:// і порт із нулем попереду — та сама адреса; фрагмент не йде; запит закодовано',
               out[13][0] == 0 and any(h[1] == '/ok?%D0%B0=%D0%B1' for h in HITS), (out[13], HITS[-4:]))
         check('мережа: не UTF-8 — сирі байти ядру (помилку пише воно)', out[15] == (0, b'\xff\xfe'), out[15:16])
-        check('мережа: User-Agent — nigredo/версія', any(h[2] == 'nigredo/1.7' for h in HITS), HITS[:2])
+        check('мережа: User-Agent — nigredo/версія', any(h[2] == 'nigredo/1.8' for h in HITS), HITS[:2])
         check('мережа: КАНАРКА-МЕРЕЖА (інший сервер) не вийшла', 'КАНАРКА-МЕРЕЖА' not in trace and all(b'\xd0\x9a\xd0\x90' not in x[1] for x in out))
         check('мережа: код виходу 0, у сліді — відмови й дії господаря', r.returncode == 0 and trace.count('господар відмовив') == 7, (r.returncode, r.stderr[-300:]))
 

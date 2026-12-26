@@ -21,7 +21,7 @@ import decimal
 import math
 from decimal import ROUND_HALF_UP, Decimal
 
-VERSION = '1.7'
+VERSION = '1.8'
 MAX_DEPTH = 20_000        # найбільше вкладених викликів (1.3; пропозиція «глибина»): стек виконавців розрахований на MAX_WORK, а
 MAX_DEPTH_OLD = 2000      # 2000 викликів 1.0–1.2 зупиняли рекурсивний розбір програми з вкладеністю MAX_NEST; повтор сліду
 #                           без «ліміти.виклики» рахує межею 2000, як тоді
@@ -124,6 +124,7 @@ GLYPHS = {
     '⊃': (None, '⊃ 「модуль.ngr」 【「імʼя」 …】', 'взяти названі значення з модуля (лише на початку інструкції верхнього '
           'рівня; печатка модуля ⊆ печатки програми)', 'з модуля {0} взяти {1}', 'імена'),
     '∘': (None, '∘ імʼя', 'функція, названа ←, як значення: μ 【1 2】 ∘факт', '{name}', 'імена'),
+    'ς': (None, 'ς імʼя 『поле …』', 'запис (1.8): оголосити форму з іменами полів; далі «імʼя a b …» (стільки аргументів, скільки полів) дає словник 『「поле」 a …』 — те саме, що літерал; розібрати — λ『поле …』, поле — § з 「поле」', 'запис {name} з полями {p}', 'імена'),
     '►': (2, '► f x', 'викликати функцію-значення з одним аргументом', '{0}({1})', 'імена'),
     '▶': (3, '▶ f a b', 'викликати функцію-значення з двома аргументами', '{0}({1}, {2})', 'імена'),
     # числа
@@ -893,7 +894,7 @@ def glyph_twin_table():
     return t
 
 
-GLYPHS_1X = 'ζωψξ'    # гліфи, додані після 1.0 (§9, «Нові гліфи в 1.x»): 1.4 — ζ ω ψ, 1.7 — ξ
+GLYPHS_1X = 'ζωψξς'    # гліфи, додані після 1.0 (§9, «Нові гліфи в 1.x»): 1.4 — ζ ω ψ, 1.7 — ξ, 1.8 — ς
 
 
 def glyphs_1x_clash(glyphs=GLYPHS_1X):
@@ -1600,6 +1601,16 @@ def load_remote(parsed, net, stack, depth, pos):
     return address, sha, mod, scope, text, height
 
 
+class RecForm(tuple):
+    """Форма запису ς (1.8): імена полів у порядку оголошення. У таблиці імен парсера — замість арності: виклик форми
+    розбирається в літерал словника 『「поле」 аргумент …』, тож виконавцям нового вузла не треба."""
+
+
+def arity(x):
+    """Скільки аргументів бере імʼя з таблиці парсера: функція — 1 чи 2, форма запису — кількість полів."""
+    return len(x) if isinstance(x, RecForm) else x
+
+
 class Parser:
     def __init__(self, toks, base=None, root=None, stack=(), module=False, remote=None, net=None, depth=0):
         self.t, self.i = toks, 0
@@ -1682,7 +1693,7 @@ class Parser:
             if k == 'glyph' and v in GLYPHS and isinstance(GLYPHS[v][0], int):
                 out.append(f'{v} ({pos[0]}:{pos[1]}) бере {GLYPHS[v][0]}, є {len(kids)}')
             elif k == 'name' and self.lookup(v):
-                out.append(f'{v} ({pos[0]}:{pos[1]}) бере {self.lookup(v)}, є {len(kids)}')
+                out.append(f'{v} ({pos[0]}:{pos[1]}) бере {arity(self.lookup(v))}, є {len(kids)}')
             else:
                 out.append(f'{self.tok_text(self.t[start])} ({pos[0]}:{pos[1]})')
             if len(out) == 3:
@@ -1692,7 +1703,7 @@ class Parser:
             (s0, kids0), (s1, _) = self.frames[k], self.frames[k + 1]
             g, nm = self.t[s0], self.t[s1]
             if (s1 < self.i and g[0] == 'glyph' and g[1] in FN_SLOTS and len(kids0) in FN_SLOTS[g[1]]
-                    and nm[0] == 'name' and self.lookup(nm[1])):
+                    and nm[0] == 'name' and self.lookup(nm[1]) and not isinstance(self.lookup(nm[1]), RecForm)):
                 tip = f' — «{nm[1]}» у місці функції для {g[1]} — це виклик; функцію як значення передають ∘{nm[1]}'
                 break
         return ((' — чекають аргументів: ' + '; '.join(out)) if out else '') + tip
@@ -1782,6 +1793,12 @@ class Parser:
                                       f'(і не може перекривати однойменне зовнішнє імʼя у власному виразі)', pos)
                 raise StaticError(f'невідоме імʼя «{val}» (імена треба спершу назвати ←)'
                                   + (f'; може, {NFKC_HINTS[val]}?' if val in NFKC_HINTS else ''), pos)
+            if isinstance(ar, RecForm):        # запис (1.8): виклик форми — той самий словник, що й літерал
+                fn_glyph_twin(val, pos)
+                items = []
+                for f in ar:
+                    items += [('lit', pos, f), self.expr()]
+                return ('dict', pos, items)
             if ar:
                 fn_glyph_twin(val, pos)
                 return ('call', pos, val, [self.expr() for _ in range(ar)])
@@ -2076,12 +2093,41 @@ class Parser:
             if self.scopes[-1][name] is None:
                 self.scopes[-1][name] = 0
             return ('bind', pos, name, value)
+        if g == 'ς':                           # запис (1.8): ς імʼя 『поле …』 — форма, як ← на початку інструкції
+            if self.i - 1 != self.head:
+                raise StaticError('ς оголошує запис лише на початку інструкції', pos)
+            name, npos = self.name_tok('ς')
+            if name in self.scopes[-1]:
+                raise StaticError(f'«{name}» уже назване тут — значення в Nigredo не перепризначаються', npos)
+            self.cont_nl()
+            k2, v2, fpos = self.next()
+            if k2 != 'open' or v2 != '『':
+                raise StaticError(f'запис «{name}»: поля — 『імʼя …』', fpos)
+            fields = []
+            while not (self.peek()[0] == 'close' and self.peek()[1] == '』'):
+                self.cont_nl()
+                k3, f, ppos = self.next()
+                if k3 != 'name' or '.' in f:
+                    raise StaticError(f'запис «{name}»: поле — імʼя (без крапки), а поля закриває 』', ppos)
+                if f in fields:
+                    raise StaticError(f'запис «{name}»: поле «{f}» двічі', ppos)
+                fields.append(f)
+            self.next()
+            if not fields:
+                raise StaticError(f'запис «{name}»: щонайменше одне поле', fpos)
+            self.scopes[-1][name] = RecForm(fields)
+            # виконавцям — звичайне ← імʼя ∅: так його бачить і ⊃ модуля, а виклики форми вже стали словниками.
+            # Пʼятий елемент (поля) — лише для --розбір: виконавці його не читають
+            return ('bind', pos, name, ('lit', pos, None), tuple(fields))
         if g in 'λΛ':
             return self.lam(1 if g == 'λ' else 2, pos)
         if g == '⊃':
             return self.import_(pos)
         if g == '∘':
             name, npos = self.name_tok('∘')
+            if isinstance(self.lookup(name), RecForm):
+                raise StaticError(f'∘ бере функцію, названу ← (λ або Λ); «{name}» — запис ς: значення-функцією він не буває, '
+                                  f'пишіть λ, що його будує', npos)
             if not self.lookup(name):
                 raise StaticError(f'∘ бере функцію, названу ← (λ або Λ); «{name}» — не така', npos)
             fn_glyph_twin(name, npos, '∘')     # Σ 【2 3 4】 1 ∘х читалося як «згорнути ×» (суд 10, Мовознавець)
@@ -8540,6 +8586,8 @@ def explain(node, ind=0):
         inner = [explain(s, ind + 1) for s in node[2]]
         return 'послідовно:\n' + '\n'.join('  ' * (ind + 1) + s for s in inner)
     if k == 'bind':
+        if len(node) > 4:              # ς (1.8): форма запису
+            return f'запис {node[2]} з полями ({", ".join(node[4])})'
         return f'{node[2]} ← {explain(node[3], ind)}'
     if k == 'lam':
         return f'({param_text(node[2])}) ↦ {explain(node[3], ind)}'
@@ -9378,11 +9426,19 @@ def cheatsheet():
             '← перевір λ『сума кількість』 ¿ ‹ кількість 1 ☠ 『「код」 「кількість」』 ÷ сума кількість',
             '← пачка 【『「сума」 10 「кількість」 2』 『「сума」 5 「кількість」 0』 『「кількість」 1』】',
             '∀ пачка λч 《 ← р ξ перевір ч ¦ » ¿ § р 「гаразд」 § р 「значення」 § р 「текст」 》', '```', '',
+            '```', '🜂 「записи (1.8): форма з іменами полів」 【】',
+            'ς товар 『назва кат ціна』',
+            '← т 【товар 「кава」 「напої」 120 товар 「сир」 「їжа」 310 товар 「чай」 「напої」 90】',
+            '← опис λ『назва ціна』 〔{назва}: {ціна}〕',
+            '∀ ⇅ т λp －0 § p 「ціна」 λp » опис p', '```', '',
             '## Пастки', '',
             '- `ξ` (1.7): `「місце」` — `【рядок стовпець】` від печатки (рядок 1); `「цикл」` — лише цикл усередині `ξ`',
             '  (`μ xs λx ξ …` дає `∅`: цикл — поза `ξ`); `「обрізано」` є в кожному словнику помилки, тож дивіться значення',
             '  `§ р 「обрізано」` (`○`; `●` — словник не вмістився в `--розмір`: `「значення」` — `∅`, текст укорочено), а не `∋`.',
             '- `λ『a b』` в одному рядку; перенос усередині — з більшим відступом, як для виразу.',
+            '- `ς` (1.8): `ς товар 『назва ціна』` — на початку інструкції; `товар 「кава」 120` — рівно стільки аргументів,',
+            '  скільки полів, у їхньому порядку, і дає той самий словник, що літерал (і ціна, і слід ті самі). Це не функція:',
+            '  `∘товар` не можна — для `μ` пишіть `λx товар …`. Модуль віддає форму `⊃ … 【「товар」】`, як функцію.',
             '- `＝0 ‰n 3` — спершу гліф, потім аргументи: «остача n на 3 дорівнює 0».',
             '- Не зійшлася арність — помилка каже, як розібрано рядок: `розібрано: ¿ (＝ a 0) (÷ s 2) 2` (кожен вираз',
             '  з аргументами — у дужках) і `чекають аргументів: ÷ (4:9) бере 2, є 1`. Вираз довший за рядок — розбийте',

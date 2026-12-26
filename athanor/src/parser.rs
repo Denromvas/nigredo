@@ -12,11 +12,13 @@ struct Scope {
     names: HashMap<Rc<str>, (Option<u8>, u32)>, // арність (None — ще обчислюється), номер
     order: Vec<Rc<str>>,
     outward: HashSet<Rc<str>>,
+    /// форми записів ς (1.8): імʼя → поля; виклик форми розбирається в літерал словника, як в еталона
+    recs: HashMap<Rc<str>, Rc<Vec<Rc<str>>>>,
 }
 
 impl Scope {
     fn new() -> Scope {
-        Scope { names: HashMap::new(), order: Vec::new(), outward: HashSet::new() }
+        Scope { names: HashMap::new(), order: Vec::new(), outward: HashSet::new(), recs: HashMap::new() }
     }
 }
 
@@ -379,10 +381,14 @@ impl Parser {
             if self.scopes[0].names.contains_key(nm) {
                 return back("імʼя вже назване");
             }
+            let rec = sub.scopes[0].recs.get(nm).cloned();
             let sc = &mut self.scopes[0];
             let slot = sc.order.len() as u32;
             sc.names.insert(nm.clone(), (ar, slot));
             sc.order.push(nm.clone());
+            if let Some(f) = rec {
+                sc.recs.insert(nm.clone(), f); // форма запису з модуля (1.8)
+            }
             out.push((nm.clone(), mslot, slot));
         }
         let nslots = sub.scopes[0].order.len() as u32;
@@ -467,6 +473,20 @@ impl Parser {
                     None => return back("ще обчислюється"),
                     Some(a) => a,
                 };
+                let at = self.scopes.len() - 1 - hops as usize;
+                if let Some(fields) = self.scopes[at].recs.get(&v).cloned() {
+                    // ς (1.8): виклик форми — той самий словник, що й літерал 『「поле» аргумент …』
+                    let sk = uni::skeleton(&v).ok_or(Back("скелет".into()))?;
+                    if uni::glyph_twin_name(&sk).is_some() || uni::name_twin(&v) || uni::cjk_repeat(&v) {
+                        return back("запис на вигляд — гліф");
+                    }
+                    let mut items = Vec::new();
+                    for f in fields.iter() {
+                        items.push(Node::new(pos, K::Lit(Lit::Str(f.clone()))));
+                        items.push(self.expr()?);
+                    }
+                    return Ok(Node::new(pos, K::Dict(items)));
+                }
                 if ar > 0 {
                     let sk = uni::skeleton(&v).ok_or(Back("скелет".into()))?;
                     if uni::glyph_twin_name(&sk).is_some() || uni::name_twin(&v) || uni::cjk_repeat(&v) {
@@ -731,11 +751,49 @@ impl Parser {
                 }
                 Ok(Node::new(pos, K::Bind(name, slot, Box::new(value))))
             }
+            'ς' => {
+                // запис (1.8): ς імʼя 『поле …』 — форма; виконавцю — ← імʼя ∅ (помилки пише еталон)
+                if self.i as isize - 1 != self.head {
+                    return back("ς лише на початку інструкції");
+                }
+                let name = self.name_tok()?;
+                if self.scopes.last().unwrap().names.contains_key(&name) || self.scopes.last().unwrap().outward.contains(&name) {
+                    return back("уже назване");
+                }
+                self.cont_nl()?;
+                if !matches!(self.peek(), Tok::Open('『')) {
+                    return back("поля запису — 『…』");
+                }
+                self.i += 1;
+                let mut fields: Vec<Rc<str>> = Vec::new();
+                while !matches!(self.peek(), Tok::Close('』')) {
+                    let f = self.name_tok()?;
+                    if fields.contains(&f) {
+                        return back("поле двічі");
+                    }
+                    fields.push(f);
+                }
+                self.i += 1;
+                if fields.is_empty() || fields.len() > 255 {
+                    return back("поля запису");
+                }
+                let sc = self.scopes.last_mut().unwrap();
+                let slot = sc.order.len() as u32;
+                sc.names.insert(name.clone(), (Some(fields.len() as u8), slot));
+                sc.order.push(name.clone());
+                sc.recs.insert(name.clone(), Rc::new(fields));
+                Ok(Node::new(pos, K::Bind(name, slot, Box::new(Node::new(pos, K::Lit(Lit::None))))))
+            }
             'λ' => self.lam(1, pos),
             'Λ' => self.lam(2, pos),
             '⊃' => self.import_(pos),
             '∘' => {
                 let name = self.name_tok()?;
+                if let Some((_, hops, _)) = self.lookup(&name) {
+                    if self.scopes[self.scopes.len() - 1 - hops as usize].recs.contains_key(&name) {
+                        return back("∘ запису");
+                    }
+                }
                 match self.resolve(&name) {
                     Some((Some(a), hops, slot)) if a > 0 => {
                         // ∘х — на вигляд ∘× (суд 10): та сама перевірка, що на виклику функції

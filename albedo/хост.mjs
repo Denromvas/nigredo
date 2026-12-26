@@ -558,7 +558,7 @@ function dbCall(op, a, b, p, l) {
 // ---- мережа й процеси (М2в): права — тут, у потоці модуля, і записи господаря теж тут (у порядку сліду); саму дію
 // робить головний потік (дії.mjs), а модуль чекає. Обмеження — ті, що в печатці (власник дав їх точно, lacks), звужені тими,
 // що назвав модуль для свого агента: ширше за печатку модуль не попросить, хоч би що надіслав.
-const VERSION = '1.7';                    // лише для User-Agent, як в еталона
+const VERSION = '1.8';                    // лише для User-Agent, як в еталона
 const netScopes = (tool) => wanted.filter((w) => w.tool === tool && w.scope).map((w) => w.scope);
 const narrowed = (tool, p, l) => { const core = new Set(text(p, l).split('\0')); return netScopes(tool).filter((s) => core.has(s)); };
 const counted = new Map();
