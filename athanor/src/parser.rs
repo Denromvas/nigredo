@@ -782,7 +782,7 @@ impl Parser {
                     fields.push(f);
                 }
                 self.ctx.pop();
-                self.i += 1;
+                let cpos = self.next().pos; // ∅ оголошення — на місці 』, як в еталона (місце помилки кроків)
                 if fields.is_empty() || fields.len() > 255 {
                     return back("поля запису");
                 }
@@ -791,7 +791,7 @@ impl Parser {
                 sc.names.insert(name.clone(), (Some(fields.len() as u8), slot));
                 sc.order.push(name.clone());
                 sc.recs.insert(name.clone(), Rc::new(fields));
-                Ok(Node::new(pos, K::Bind(name, slot, Box::new(Node::new(pos, K::Lit(Lit::None))))))
+                Ok(Node::new(pos, K::Bind(name, slot, Box::new(Node::new(cpos, K::Lit(Lit::None))))))
             }
             'λ' => self.lam(1, pos),
             'Λ' => self.lam(2, pos),

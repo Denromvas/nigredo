@@ -1707,7 +1707,7 @@ class Parser:
             if (s1 < self.i and g[0] == 'glyph' and g[1] in FN_SLOTS and len(kids0) in FN_SLOTS[g[1]]
                     and nm[0] == 'name' and self.lookup(nm[1])):
                 if isinstance(self.lookup(nm[1]), RecForm):
-                    lam = 'Λ: Λa b' if len(kids0) == 2 else 'λ: λx'     # Σ бере функцію двох аргументів
+                    lam = 'Λ: Λa b' if g[1] == 'Σ' else 'λ: λx'     # Σ бере функцію двох аргументів (↻ на тому ж місці — одного)
                     tip = (f' — «{nm[1]}» у місці функції для {g[1]} — це виклик запису ς; функцію, що будує запис, '
                            f'пишуть {lam} {nm[1]} …')
                 else:
